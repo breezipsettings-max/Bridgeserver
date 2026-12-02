@@ -2,398 +2,436 @@ import express from 'express';
 import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
-import OpenAI from "openai";
+import OpenAI from 'openai';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const app = express();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
+const DAY = 24 * 60 * 60 * 1000;
+
+// ---------- Config (all optional except at least one AI provider) ----------
 const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET;
-const ADMIN_CLUSTER_KEY = process.env.ADMIN_CLUSTER_KEY;
+const ADMIN_KEY = process.env.ADMIN_CLUSTER_KEY;
+const REQUESTY_MODEL = process.env.REQUESTY_MODEL || 'nvidia/nemotron-3.5-lightning-30b-a3b';
+// Set this to a vision-capable model on Requesty so the server provider can read screenshots.
+const REQUESTY_VISION_MODEL = process.env.REQUESTY_VISION_MODEL || '';
+const CF_MODEL = process.env.CF_MODEL || '@cf/meta/llama-3.2-1b-instruct';
+const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/meta/llama-3.2-11b-vision-instruct';
+const MAX_TOKENS = Number(process.env.MAX_TOKENS) || 1500;
+const MAX_MSG_CHARS = 120000;
+const HISTORY_BUDGET = 100000;
 
-if (!WEBHOOK_SECRET) {
-    console.error("❌ CRITICAL ERROR: GITHUB_WEBHOOK_SECRET environment variable is not set!");
-    process.exit(1);
-}
+if (!WEBHOOK_SECRET) console.warn('⚠️ GITHUB_WEBHOOK_SECRET is not set: the /webhook auto-update route is disabled.');
+if (!ADMIN_KEY) console.warn('⚠️ ADMIN_CLUSTER_KEY is not set: the admin panel is disabled.');
 
-if (!ADMIN_CLUSTER_KEY) {
-    console.warn("⚠️ WARNING: ADMIN_CLUSTER_KEY environment variable is not set. Admin commands will be locked.");
-}
+class UserError extends Error {}
 
-// Track site build version state for client refresh polling
-let currentSiteVersion = Date.now().toString();
+// ---------- State ----------
+let siteVersion = Date.now().toString();
+const startedAt = Date.now();
+const visitors = new Map(); // ip -> visitor record
+let visitorSeq = 0;
+const stats = { requests: 0 };
+const neurons = { total: 10000, used: 0, resetTime: Date.now() + DAY };
+const cooldowns = {}; // cloudflare account index -> timestamp when usable again
+const adminTokens = new Map(); // token -> expiry
+const buckets = new Map(); // rate limit buckets
 
-// In-memory Visitor & User Tracking (Anti-bot & IP Logging)
-const visitorList = [];
-let neuronAllocation = { total: 10000, used: 140, resetTime: Date.now() + (24 * 60 * 60 * 1000) };
-
-// Grab the raw body from incoming requests to safely verify the GitHub signature (with 10mb payload limit to prevent size truncation issues)
-app.use(express.json({
-    limit: '10mb',
-    verify: (req, res, buf) => {
-        req.rawBody = buf;
+function rollNeurons() {
+    if (Date.now() > neurons.resetTime) {
+        neurons.used = 0;
+        neurons.resetTime = Date.now() + DAY;
     }
-}));
+}
 
-// Serve static files from root directory & static assets folder
-app.use(express.static(__dirname));
+function hit(key, limit, windowMs) {
+    const now = Date.now();
+    let b = buckets.get(key);
+    if (!b || now > b.reset) {
+        b = { count: 0, reset: now + windowMs };
+        buckets.set(key, b);
+    }
+    b.count++;
+    return b.count <= limit;
+}
+setInterval(() => {
+    const now = Date.now();
+    for (const [k, b] of buckets) if (now > b.reset) buckets.delete(k);
+    for (const [t, exp] of adminTokens) if (exp < now) adminTokens.delete(t);
+}, 60000).unref();
+
+function safeEqual(a, b) {
+    const ha = crypto.createHash('sha256').update(String(a)).digest();
+    const hb = crypto.createHash('sha256').update(String(b)).digest();
+    return crypto.timingSafeEqual(ha, hb);
+}
+
+// ---------- Visitors ----------
+async function lookupGeo(v) {
+    try {
+        const r = await fetch(`https://ipwho.is/${encodeURIComponent(v.ip)}?fields=success,country,flag`, {
+            signal: AbortSignal.timeout(3000)
+        });
+        const d = await r.json();
+        if (d.success) {
+            v.country = String(d.country || '').slice(0, 60);
+            v.flag = String(d.flag?.emoji || '').slice(0, 8);
+        }
+    } catch { /* geo is cosmetic */ }
+}
+
+function touchVisitor(ip) {
+    let v = visitors.get(ip);
+    if (!v) {
+        if (visitors.size >= 500) {
+            const oldest = [...visitors.values()].filter(x => !x.timeout).sort((a, b) => a.lastSeen - b.lastSeen)[0];
+            if (oldest) visitors.delete(oldest.ip);
+        }
+        v = { user: `USER#${++visitorSeq}`, ip, country: '', flag: '', requests: 0, lastSeen: Date.now(), timeout: false };
+        visitors.set(ip, v);
+        lookupGeo(v);
+    }
+    v.lastSeen = Date.now();
+    return v;
+}
+
+// ---------- AI providers ----------
+function getAccounts() {
+    const accounts = [];
+    for (let i = 1; i <= 10; i++) {
+        const id = process.env[`CF_ACCOUNT_ID_${i}`];
+        const token = process.env[`CF_TOKEN_${i}`];
+        if (id && token) accounts.push({ index: i - 1, id, token });
+    }
+    return accounts;
+}
+
+const requesty = process.env.NEMOTRON_35_KEY
+    ? new OpenAI({ apiKey: process.env.NEMOTRON_35_KEY, baseURL: 'https://router.requesty.ai/v1' })
+    : null;
+
+function baseSystem(custom) {
+    const base = `You are the assistant inside Cluster Sync Engine, a chat app. Today is ${new Date().toDateString()}. Be direct and accurate. Use Markdown, and put code in fenced blocks with a language tag. If the user attaches images, analyze them. If you cannot see an attached image, say so instead of guessing.`;
+    return custom ? `${base}\n\nUser's custom instructions:\n${custom}` : base;
+}
+
+function toOpenAI(system, messages, vision) {
+    const out = [{ role: 'system', content: system }];
+    for (const m of messages) {
+        const n = m.images?.length || 0;
+        if (n && vision && m.role === 'user') {
+            out.push({
+                role: 'user',
+                content: [
+                    { type: 'text', text: m.content || 'Please look at the attached image(s).' },
+                    ...m.images.map(url => ({ type: 'image_url', image_url: { url } }))
+                ]
+            });
+        } else {
+            out.push({ role: m.role, content: n ? `[${n} image(s) omitted]\n${m.content}` : m.content });
+        }
+    }
+    return out;
+}
+
+async function streamRequesty(messages, system, signal, onDelta, onThought) {
+    const anyImages = messages.some(m => m.images?.length);
+    const vision = anyImages && !!REQUESTY_VISION_MODEL;
+    const stream = await requesty.chat.completions.create({
+        model: vision ? REQUESTY_VISION_MODEL : REQUESTY_MODEL,
+        messages: toOpenAI(system, messages, vision),
+        max_tokens: MAX_TOKENS,
+        stream: true
+    }, { signal });
+    for await (const chunk of stream) {
+        const d = chunk.choices?.[0]?.delta;
+        if (!d) continue;
+        if (d.reasoning_content) onThought(d.reasoning_content);
+        if (d.content) onDelta(d.content);
+    }
+}
+
+async function runCloudflare(messages, system, signal) {
+    const accounts = getAccounts();
+    if (!accounts.length) throw new UserError('Cloudflare is not configured on the server.');
+    rollNeurons();
+    if (neurons.used >= neurons.total) throw new UserError('The daily Cloudflare allocation is used up. It resets in 24 hours.');
+
+    const anyImages = messages.some(m => m.images?.length);
+    const model = anyImages ? CF_VISION_MODEL : CF_MODEL;
+    const body = JSON.stringify({ messages: toOpenAI(system, messages, anyImages), max_tokens: MAX_TOKENS });
+    let lastErr = null;
+
+    for (const acc of accounts) {
+        if ((cooldowns[acc.index] || 0) > Date.now()) continue;
+        try {
+            const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/ai/run/${model}`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${acc.token}`, 'Content-Type': 'application/json' },
+                body,
+                signal
+            });
+            const data = await r.json().catch(() => ({}));
+            if (r.ok && data.success) {
+                neurons.used += 15;
+                return String(data.result?.response ?? '');
+            }
+            const errText = JSON.stringify(data.errors || data);
+            if (/5021|context window/i.test(errText)) {
+                throw new UserError('That conversation is too long for this model. Shorten it or start a new chat.');
+            }
+            const daily = /4006|daily free allocation/i.test(errText);
+            if (r.status === 429 || daily) {
+                cooldowns[acc.index] = Date.now() + (daily ? DAY : 10 * 60 * 1000);
+            } else {
+                cooldowns[acc.index] = Date.now() + 2 * 60 * 1000;
+            }
+            lastErr = new Error(errText.slice(0, 200));
+        } catch (e) {
+            if (e instanceof UserError || signal.aborted) throw e;
+            cooldowns[acc.index] = Date.now() + 2 * 60 * 1000;
+            lastErr = e;
+        }
+    }
+    if (lastErr) throw new Error(`Cloudflare failed: ${lastErr.message}`);
+    throw new UserError('All Cloudflare profiles are cooling down. Try again later.');
+}
+
+function parseChat(body) {
+    const msgs = body?.messages;
+    if (!Array.isArray(msgs) || !msgs.length || msgs.length > 80) throw new UserError('Bad request: no messages.');
+    const out = [];
+    let imgCount = 0;
+    for (const m of msgs) {
+        if (!m || (m.role !== 'user' && m.role !== 'assistant')) throw new UserError('Bad request: invalid role.');
+        const content = String(m.content ?? '').slice(0, MAX_MSG_CHARS);
+        let images = [];
+        if (Array.isArray(m.images)) {
+            images = m.images.filter(u => typeof u === 'string' && u.startsWith('data:image/') && u.length < 4_000_000).slice(0, 8);
+            imgCount += images.length;
+        }
+        out.push({ role: m.role, content, images });
+    }
+    if (imgCount > 16) throw new UserError('Too many images in one request.');
+    if (out.at(-1).role !== 'user') throw new UserError('Bad request: the last message must be from the user.');
+
+    let budget = HISTORY_BUDGET;
+    const kept = [];
+    for (let i = out.length - 1; i >= 0; i--) {
+        budget -= out[i].content.length;
+        if (budget < 0 && kept.length) break;
+        kept.unshift(out[i]);
+    }
+    return {
+        messages: kept,
+        custom: String(body.system || '').slice(0, 2000).trim(),
+        provider: body.provider === 'cloudflare' ? 'cloudflare' : 'requesty'
+    };
+}
+
+// ---------- App ----------
+const app = express();
+app.set('trust proxy', 1); // Render sits behind one proxy
+app.use(express.json({ limit: '25mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+});
+
+// Serve only the page and /assets, not the whole repo (Index.js, package.json, etc.)
+const htmlFile = ['index.html', 'Index.html'].find(f => fs.existsSync(path.join(__dirname, f)));
+app.get('/', (req, res) => {
+    if (!htmlFile) return res.status(500).send('index.html is missing.');
+    res.sendFile(path.join(__dirname, htmlFile));
+});
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 
 const server = createServer(app);
 const wss = new WebSocketServer({ server });
 
-// Custom request headers for API calls
-const requestHeaders = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    'Accept': '*/*',
-    'Accept-Language': 'en-US,en;q=0.9',
-    'Cache-Control': 'no-cache'
-};
+app.get('/api/version', (req, res) => res.json({ version: siteVersion }));
 
-// Track account cooldowns (24-hour lockout memory map)
-const accountCooldowns = {};
-const COOLDOWN_DURATION_MS = 24 * 60 * 60 * 1000; // 24 Hours
-
-// Load all configured Cloudflare accounts dynamically (1 to 10)
-function getAccounts() {
-  const accounts = [];
-  for (let i = 1; i <= 10; i++) {
-    const id = process.env[`CF_ACCOUNT_ID_${i}`];
-    const token = process.env[`CF_TOKEN_${i}`];
-    if (id && token) {
-      accounts.push({ index: i - 1, id, token, label: `Profile ${i}` });
-    }
-  }
-  return accounts;
-}
-
-// Safely sanitize and truncate prompts to prevent AI context limit crashes
-function sanitizeAndTruncatePrompt(prompt) {
-  const MAX_CHAR_LIMIT = 16000; // ~4000 tokens safety cap
-  if (prompt.length > MAX_CHAR_LIMIT) {
-    console.warn(`[Prompt Safeguard] Prompt length (${prompt.length} chars) exceeds safety cap. Truncating...`);
-    return prompt.substring(0, MAX_CHAR_LIMIT) + "\n\n[SYSTEM NOTICE: Payload truncated to prevent context window overflow]";
-  }
-  return prompt;
-}
-
-// Requesty Router client using NEMOTRON_35_KEY
-const requestyClient = new OpenAI({
-  apiKey: process.env.NEMOTRON_35_KEY,
-  baseURL: "https://router.requesty.ai/v1",
+app.get('/api/config', (req, res) => {
+    const cf = getAccounts().length > 0;
+    res.json({
+        version: siteVersion,
+        requesty: !!requesty,
+        cloudflare: cf,
+        vision: !!(requesty && REQUESTY_VISION_MODEL) || cf
+    });
 });
 
-async function callRequestyAI(prompt) {
-  const safePrompt = sanitizeAndTruncatePrompt(prompt);
-  console.log(`[Requesty Dispatch] Routing request through Nemotron model...`);
-  
-  const completion = await requestyClient.chat.completions.create({
-    model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-    messages: [
-      { role: "user", content: safePrompt },
-    ],
-    max_tokens: 300,
-  });
-
-  return completion.choices[0].message.content;
-}
-
-// Multi-account rotating Cloudflare AI call with 24-hour cooldown memory & failover
-async function callCloudflare(prompt) {
-  const accounts = getAccounts();
-  if (accounts.length === 0) {
-    throw new Error('No Cloudflare accounts configured in environment variables.');
-  }
-
-  // Check neuron limits (10,000 free Neurons allocation resets every 24 hours)
-  if (Date.now() > neuronAllocation.resetTime) {
-      neuronAllocation.used = 0;
-      neuronAllocation.resetTime = Date.now() + (24 * 60 * 60 * 1000);
-  }
-  if (neuronAllocation.used >= neuronAllocation.total) {
-      throw new Error('Daily Neuron limit reached (10,000 free Neurons allocation exhausted). Resets in 24 hours.');
-  }
-  neuronAllocation.used += 15; // Increment per prompt token cost approximation
-
-  const safePrompt = sanitizeAndTruncatePrompt(prompt);
-  const now = Date.now();
-  let attempts = 0;
-
-  while (attempts < accounts.length) {
-    let selectedAccount = null;
-
-    for (let i = 0; i < accounts.length; i++) {
-      const acc = accounts[i];
-      if (accountCooldowns[acc.index] && now > accountCooldowns[acc.index]) {
-        delete accountCooldowns[acc.index];
-      }
-
-      if (!accountCooldowns[acc.index]) {
-        selectedAccount = acc;
-        break;
-      }
-    }
-
-    if (!selectedAccount) {
-      throw new Error('All 10 Cloudflare account profiles are currently exhausted on 24-hour cooldown. Please wait for resets.');
-    }
-
-    const model = '@cf/meta/llama-3.2-1b-instruct';
-    const url = `https://api.cloudflare.com/client/v4/accounts/${selectedAccount.id}/ai/run/${model}`;
-
-    try {
-      console.log(`[Cluster Dispatch] Routing request through secure profile...`);
-      
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          ...requestHeaders,
-          'Authorization': `Bearer ${selectedAccount.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: safePrompt }],
-          max_tokens: 300,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (response.status === 429 || (!data.success && JSON.stringify(data.errors).toLowerCase().includes('rate'))) {
-        console.warn(`[Rate Limit] Profile hit limit. Locking out for 24 hours and rotating...`);
-        accountCooldowns[selectedAccount.index] = Date.now() + COOLDOWN_DURATION_MS;
-        attempts++;
-        continue;
-      }
-
-      if (!data.success) {
-        const errorMsg = JSON.stringify(data.errors);
-        if (errorMsg.includes('5021') || errorMsg.includes('context window limit')) {
-           throw new Error("Payload error: Input text/attachment exceeds model context limit.");
-        }
-        throw new Error(errorMsg);
-      }
-
-      return data.result.response;
-
-    } catch (error) {
-      console.error(`[Cluster Error] Profile failed: ${error.message}`);
-      if (error.message.includes('context window limit') || error.message.includes('Payload error')) {
-        throw error;
-      }
-      accountCooldowns[selectedAccount.index] = Date.now() + COOLDOWN_DURATION_MS;
-      attempts++;
-      if (attempts >= accounts.length) {
-        throw new Error(`All active accounts failed. Last error: ${error.message}`);
-      }
-    }
-  }
-
-  throw new Error('All Cloudflare accounts are currently rate-limited or locked out.');
-}
-
-// Visitor registration endpoint to track IPs & Flags via ipwho.is
 app.post('/api/register-visitor', (req, res) => {
-    const { ip, flagImg, flagEmoji, country, type } = req.body;
-    const fallbackIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'Unknown';
-    const finalIp = ip || fallbackIp;
-    
-    let existing = visitorList.find(v => v.ip === finalIp);
-    if (!existing) {
-        const userCode = `USER#${visitorList.length + 1}`;
-        existing = {
-            user: userCode,
-            ip: finalIp,
-            flagImg: flagImg || '',
-            flagEmoji: flagEmoji || '🏳️',
-            country: country || 'Unknown',
-            type: type || 'IPv4',
-            visits: 1,
-            lastSeen: Date.now(),
-            timeout: false
-        };
-        visitorList.push(existing);
-        console.log(`New visitor registered: ${userCode} [IP: ${finalIp} (${country || 'Unknown'})]`);
-    } else {
-        existing.visits++;
-        existing.lastSeen = Date.now();
-    }
-    res.json({ success: true, user: existing.user, visitors: visitorList, neurons: neuronAllocation });
+    touchVisitor(req.ip);
+    res.json({ success: true });
 });
 
-// Per-User Timeout Endpoint
-app.post('/api/timeout-user', (req, res) => {
-    const { user } = req.body;
-    const target = visitorList.find(v => v.user === user);
-    if (target) {
-        target.timeout = !target.timeout;
-        neuronAllocation.used += 5;
-        console.log(`[Admin Action] User ${user} timeout status changed to: ${target.timeout}`);
-        return res.json({ success: true, visitors: visitorList, neurons: neuronAllocation, message: `User ${user} has been ${target.timeout ? 'timed out/throttled' : 'restored'}.` });
+// Streaming chat over Server-Sent Events
+app.post('/api/chat', async (req, res) => {
+    const visitor = touchVisitor(req.ip);
+    if (visitor.timeout) return res.status(403).json({ error: 'The admin has paused your access.' });
+    if (!hit(`chat:${req.ip}`, 20, 60000)) return res.status(429).json({ error: 'Too many messages. Wait a minute and try again.' });
+
+    let parsed;
+    try { parsed = parseChat(req.body); }
+    catch (e) { return res.status(400).json({ error: e.message }); }
+
+    const { messages, custom, provider } = parsed;
+    const needsVision = !!messages.at(-1).images?.length;
+
+    const candidates = [];
+    if (provider !== 'cloudflare' && requesty && (!needsVision || REQUESTY_VISION_MODEL)) candidates.push('requesty');
+    if (getAccounts().length) candidates.push('cloudflare');
+    if (!candidates.length) {
+        return res.status(503).json({
+            error: needsVision
+                ? 'The server has no vision model configured. Pick a Puter model that supports images in Settings.'
+                : 'No AI provider is configured on the server.'
+        });
     }
-    res.status(404).json({ success: false, error: 'User not found.' });
-});
 
-// REST AI endpoint with Admin command interceptor (/AN_CLUSTER)
-app.post('/api/ask', async (req, res) => {
-  const { prompt } = req.body;
-  if (!prompt) return res.status(400).json({ error: 'Prompt is required.' });
+    res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no'
+    });
+    res.flushHeaders();
+    const send = obj => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
-  const censoredLogPrompt = prompt.trim().includes('/AN_CLUSTER') 
-      ? '/AN_CLUSTER = [CENSORED_KEY_SECURELY_HIDDEN]' 
-      : prompt;
-  console.log(`[Incoming Request] ${censoredLogPrompt}`);
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) ac.abort(); });
 
-  if (prompt.trim().startsWith('/AN_CLUSTER')) {
-      const parts = prompt.split('=');
-      const providedKey = parts[1] ? parts[1].trim() : '';
-      if (ADMIN_CLUSTER_KEY && providedKey === ADMIN_CLUSTER_KEY) {
-          return res.json({ 
-              success: true, 
-              isAdmin: true, 
-              visitors: visitorList,
-              neurons: neuronAllocation,
-              result: "🔓 **ADMIN ACCESS GRANTED**: Admin command panel unlocked on right side."
-          });
-      } else {
-          return res.status(403).json({ success: false, error: 'Access Denied: Invalid Admin Cluster Key.' });
-      }
-  }
+    stats.requests++;
+    visitor.requests++;
+    const system = baseSystem(custom);
+    let emitted = false;
+    const onDelta = t => { emitted = true; send({ delta: t }); };
+    const onThought = t => send({ thought: t });
 
-  if (prompt.trim() === '/purge') {
-      neuronAllocation.used += 5;
-      return res.json({ success: true, isAction: true, title: '🧹 CACHE PURGE', result: 'Bot query caches and RAM buffers cleared.', neurons: neuronAllocation });
-  }
-  if (prompt.trim() === '/stats') {
-      neuronAllocation.used += 5;
-      return res.json({ success: true, isAction: true, title: '📊 CLUSTER TELEMETRY', result: `Visitors: ${visitorList.length} | Neurons: ${neuronAllocation.used}/${neuronAllocation.total} | Status: Optimal`, neurons: neuronAllocation });
-  }
-
-  try {
-    // Tries Requesty Nemotron first, falls back to Cloudflare cluster if needed
-    let result;
     try {
-      result = await callRequestyAI(prompt);
-    } catch (requestyErr) {
-      console.warn(`[Requesty Fallback] Nemotron call failed, falling back to Cloudflare cluster: ${requestyErr.message}`);
-      result = await callCloudflare(prompt);
+        let lastErr = null;
+        for (let i = 0; i < candidates.length; i++) {
+            const name = candidates[i];
+            try {
+                if (name === 'requesty') await streamRequesty(messages, system, ac.signal, onDelta, onThought);
+                else onDelta(await runCloudflare(messages, system, ac.signal));
+                lastErr = null;
+                break;
+            } catch (e) {
+                lastErr = e;
+                if (ac.signal.aborted || emitted) break;
+                console.warn(`[${name}] failed: ${e.message}`);
+                if (i < candidates.length - 1) send({ notice: 'The main model was unavailable, so this reply came from the Cloudflare fallback.' });
+            }
+        }
+        if (lastErr && !ac.signal.aborted) throw lastErr;
+        send({ done: true });
+    } catch (e) {
+        if (!ac.signal.aborted) {
+            console.error('[chat error]', e.message);
+            send({ error: e instanceof UserError ? e.message : `The AI provider returned an error: ${String(e.message || e).slice(0, 160)}` });
+        }
+    } finally {
+        res.end();
     }
-    res.json({ success: true, result, neurons: neuronAllocation });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
 });
 
-app.get('/api/version', (req, res) => {
-    res.json({ version: currentSiteVersion });
-});
-
-function verifyGitHubSignature(req, res, next) {
-    const signature = req.headers['x-hub-signature-256'];
-    if (!signature) {
-        return res.status(401).send('Access Denied: Missing X-Hub-Signature-256 header');
+// ---------- Admin (token-protected) ----------
+function requireAdmin(req, res, next) {
+    const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+    const exp = adminTokens.get(token);
+    if (!exp || exp < Date.now()) {
+        adminTokens.delete(token);
+        return res.status(401).json({ error: 'Admin session expired.' });
     }
-
-    const hmac = crypto.createHmac('sha256', WEBHOOK_SECRET);
-    const digest = 'sha256=' + hmac.update(req.rawBody).digest('hex');
-
-    if (crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(digest))) {
-        return next();
-    } else {
-        return res.status(401).send('Access Denied: Invalid signature verification failed.');
-    }
+    next();
 }
 
-app.post('/webhook', verifyGitHubSignature, (req, res) => {
-    const githubEvent = req.headers['x-github-event'];
-    const payload = req.body;
+function adminSnapshot() {
+    rollNeurons();
+    const now = Date.now();
+    return {
+        neurons: { used: neurons.used, total: neurons.total, resetTime: neurons.resetTime },
+        stats: {
+            visitors: visitors.size,
+            requests: stats.requests,
+            uptime: Math.round((now - startedAt) / 1000),
+            cooldowns: Object.values(cooldowns).filter(t => t > now).length
+        },
+        visitors: [...visitors.values()].sort((a, b) => b.lastSeen - a.lastSeen)
+    };
+}
 
-    if (githubEvent === 'push') {
-        const branch = payload.ref ? payload.ref.replace('refs/heads/', '') : '';
+app.post('/api/admin/login', (req, res) => {
+    if (!ADMIN_KEY) return res.status(503).json({ error: 'Admin is disabled: ADMIN_CLUSTER_KEY is not set on the server.' });
+    if (!hit(`login:${req.ip}`, 5, 10 * 60 * 1000)) return res.status(429).json({ error: 'Too many attempts. Try again in 10 minutes.' });
+    if (!safeEqual(req.body?.key ?? '', ADMIN_KEY)) return res.status(403).json({ error: 'Invalid admin key.' });
+    const token = crypto.randomBytes(24).toString('hex');
+    adminTokens.set(token, Date.now() + 12 * 60 * 60 * 1000);
+    res.json({ token });
+});
+
+app.get('/api/admin/state', requireAdmin, (req, res) => res.json(adminSnapshot()));
+
+app.post('/api/admin/timeout', requireAdmin, (req, res) => {
+    const target = [...visitors.values()].find(v => v.user === req.body?.user);
+    if (!target) return res.status(404).json({ error: 'User not found.' });
+    target.timeout = !target.timeout;
+    res.json({ message: `${target.user} ${target.timeout ? 'is paused' : 'can chat again'}.`, ...adminSnapshot() });
+});
+
+app.post('/api/admin/reset-cooldowns', requireAdmin, (req, res) => {
+    for (const k of Object.keys(cooldowns)) delete cooldowns[k];
+    res.json({ message: 'Provider cooldowns cleared.', ...adminSnapshot() });
+});
+
+// ---------- GitHub webhook -> tell open tabs to refresh ----------
+function verifySignature(req, res, next) {
+    if (!WEBHOOK_SECRET) return res.status(503).send('Webhook disabled.');
+    const sig = String(req.headers['x-hub-signature-256'] || '');
+    const digest = 'sha256=' + crypto.createHmac('sha256', WEBHOOK_SECRET).update(req.rawBody || '').digest('hex');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(digest);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).send('Invalid signature.');
+    next();
+}
+
+app.post('/webhook', verifySignature, (req, res) => {
+    if (req.headers['x-github-event'] === 'push') {
+        const branch = (req.body?.ref || '').replace('refs/heads/', '');
         if (branch === 'main') {
-            currentSiteVersion = Date.now().toString();
-            wss.clients.forEach((client) => {
-                if (client.readyState === WebSocket.OPEN) {
-                    client.send(JSON.stringify({ 
-                        systemInfo: "Site is being Updated! Please refresh to apply the Updated Version!" 
-                    }));
-                }
-            });
+            siteVersion = Date.now().toString();
+            const msg = JSON.stringify({ type: 'update', version: siteVersion });
+            wss.clients.forEach(c => { if (c.readyState === 1) c.send(msg); });
         }
     }
     res.status(200).send('Webhook received.');
 });
 
-wss.on('connection', (ws) => {
+// ---------- WebSocket: live update notices + latency pings ----------
+wss.on('connection', ws => {
     ws.isAlive = true;
-    ws.lastActivity = Date.now();
-    const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
-
     ws.on('pong', () => { ws.isAlive = true; });
-
-    ws.on('message', async (message) => {
-        ws.lastActivity = Date.now();
-        try {
-            const parsed = JSON.parse(message.toString());
-            const prompt = parsed.prompt;
-            if (!prompt) return;
-
-            const censoredLogPrompt = prompt.trim().includes('/AN_CLUSTER') 
-                ? '/AN_CLUSTER = [CENSORED_KEY_SECURELY_HIDDEN]' 
-                : prompt;
-            console.log(`[WebSocket Incoming] ${censoredLogPrompt}`);
-
-            if (prompt.trim().startsWith('/AN_CLUSTER')) {
-                const parts = prompt.split('=');
-                const providedKey = parts[1] ? parts[1].trim() : '';
-                if (ADMIN_CLUSTER_KEY && providedKey === ADMIN_CLUSTER_KEY) {
-                    ws.send(JSON.stringify({ 
-                        success: true, 
-                        isAdmin: true, 
-                        visitors: visitorList,
-                        neurons: neuronAllocation,
-                        result: "🔓 **ADMIN ACCESS GRANTED**: Admin command panel unlocked on right side."
-                    }));
-                    return;
-                } else {
-                    ws.send(JSON.stringify({ success: false, error: 'Access Denied: Invalid Admin Cluster Key.' }));
-                    return;
-                }
-            }
-
-            if (prompt.trim() === '/purge') {
-                neuronAllocation.used += 5;
-                ws.send(JSON.stringify({ success: true, isAction: true, title: '🧹 CACHE PURGE', result: 'Bot query caches and RAM buffers cleared.', neurons: neuronAllocation }));
-                return;
-            }
-            if (prompt.trim() === '/stats') {
-                neuronAllocation.used += 5;
-                ws.send(JSON.stringify({ success: true, isAction: true, title: '📊 CLUSTER TELEMETRY', result: `Visitors: ${visitorList.length} | Neurons: ${neuronAllocation.used}/${neuronAllocation.total} | Status: Optimal`, neurons: neuronAllocation }));
-                return;
-            }
-
-            let result;
-            try {
-                result = await callRequestyAI(prompt);
-            } catch (requestyErr) {
-                result = await callCloudflare(prompt);
-            }
-            ws.send(JSON.stringify({ success: true, result, neurons: neuronAllocation }));
-        } catch (error) {
-            ws.send(JSON.stringify({ success: false, error: error.message }));
-        }
+    ws.on('message', m => { if (m.toString() === 'ping') ws.send('pong'); });
+});
+setInterval(() => {
+    wss.clients.forEach(ws => {
+        if (!ws.isAlive) return ws.terminate();
+        ws.isAlive = false;
+        ws.ping();
     });
+}, 30000).unref();
 
-    const idleCheck = setInterval(() => {
-        if (Date.now() - ws.lastActivity > IDLE_TIMEOUT_MS) {
-            ws.send(JSON.stringify({ systemInfo: 'Connection entering IDLE state due to inactivity.' }));
-        }
-    }, 60000);
-
-    ws.on('close', () => { clearInterval(idleCheck); });
+// ---------- Errors ----------
+app.use((err, req, res, next) => {
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'That upload is too large. Try fewer or smaller images.' });
+    console.error(err);
+    res.status(500).json({ error: 'Server error.' });
 });
 
-server.listen(PORT, () => console.log(`🚀 Cluster Sync Engine Backend running on port ${PORT}`));
+server.listen(PORT, () => console.log(`🚀 Cluster Sync Engine running on port ${PORT}`));
