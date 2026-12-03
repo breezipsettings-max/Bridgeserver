@@ -14,7 +14,7 @@ const DAY = 24 * 60 * 60 * 1000;
 // ---------- Config (all optional except at least one AI provider) ----------
 const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET;
 const ADMIN_KEY = process.env.ADMIN_CLUSTER_KEY;
-const REQUESTY_MODEL = process.env.REQUESTY_MODEL || 'nvidia/nemotron-3.5-lightning-30b-a3b';
+const REQUESTY_MODEL = process.env.NEMOTRON_35_KEY || 'nvidia/nemotron-3.5-lightning-30b-a3b';
 // Set this to a vision-capable model on Requesty so the server provider can read screenshots.
 const REQUESTY_VISION_MODEL = process.env.REQUESTY_VISION_MODEL || '';
 const CF_MODEL = process.env.CF_MODEL || '@cf/meta/llama-3.2-1b-instruct';
