@@ -14,9 +14,9 @@ const DAY = 24 * 60 * 60 * 1000;
 // ---------- Config (all optional except at least one AI provider) ----------
 const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET;
 const ADMIN_KEY = process.env.ADMIN_CLUSTER_KEY;
-const REQUESTY_MODEL = process.env.NEMOTRON_35_KEY || 'nvidia/nemotron-3.5-lightning-30b-a3b';
-// Set this to a vision-capable model on Requesty so the server provider can read screenshots.
-const REQUESTY_VISION_MODEL = process.env.REQUESTY_VISION_MODEL || '';
+const KILO_MODEL = process.env.KILO_FREE || 'KILO_AI';
+// Set this to a vision-capable model on KILO so the server provider can read screenshots.
+const KILO_VISION_MODEL = process.env.KILO_VISION_MODEL || '';
 const CF_MODEL = process.env.CF_MODEL || '@cf/meta/llama-3.2-1b-instruct';
 const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/meta/llama-3.2-11b-vision-instruct';
 const MAX_TOKENS = Number(process.env.MAX_TOKENS) || 1500;
@@ -108,8 +108,8 @@ function getAccounts() {
     return accounts;
 }
 
-const requesty = process.env.NEMOTRON_35_KEY
-    ? new OpenAI({ apiKey: process.env.NEMOTRON_35_KEY, baseURL: 'https://router.requesty.ai/v1' })
+const KILO = process.env.KILO_FREE
+    ? new OpenAI({ apiKey: process.env.KILO_FREE, baseURL: 'https://ai-gateway.kilo.ai/api/v1' })
     : null;
 
 function baseSystem(custom) {
@@ -136,11 +136,11 @@ function toOpenAI(system, messages, vision) {
     return out;
 }
 
-async function streamRequesty(messages, system, signal, onDelta, onThought) {
+async function streamKILO(messages, system, signal, onDelta, onThought) {
     const anyImages = messages.some(m => m.images?.length);
-    const vision = anyImages && !!REQUESTY_VISION_MODEL;
-    const stream = await requesty.chat.completions.create({
-        model: vision ? REQUESTY_VISION_MODEL : REQUESTY_MODEL,
+    const vision = anyImages && !!KILO_VISION_MODEL;
+    const stream = await KILO.chat.completions.create({
+        model: vision ? KILO_VISION_MODEL : KILO_MODEL,
         messages: toOpenAI(system, messages, vision),
         max_tokens: MAX_TOKENS,
         stream: true
@@ -227,7 +227,7 @@ function parseChat(body) {
     return {
         messages: kept,
         custom: String(body.system || '').slice(0, 2000).trim(),
-        provider: body.provider === 'cloudflare' ? 'cloudflare' : 'requesty'
+        provider: body.provider === 'cloudflare' ? 'cloudflare' : 'KILO'
     };
 }
 
@@ -259,9 +259,9 @@ app.get('/api/config', (req, res) => {
     const cf = getAccounts().length > 0;
     res.json({
         version: siteVersion,
-        requesty: !!requesty,
+        KILO: !!KILO,
         cloudflare: cf,
-        vision: !!(requesty && REQUESTY_VISION_MODEL) || cf
+        vision: !!(KILO && KILO_VISION_MODEL) || cf
     });
 });
 
@@ -284,7 +284,7 @@ app.post('/api/chat', async (req, res) => {
     const needsVision = !!messages.at(-1).images?.length;
 
     const candidates = [];
-    if (provider !== 'cloudflare' && requesty && (!needsVision || REQUESTY_VISION_MODEL)) candidates.push('requesty');
+    if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL)) candidates.push('KILO');
     if (getAccounts().length) candidates.push('cloudflare');
     if (!candidates.length) {
         return res.status(503).json({
@@ -318,7 +318,7 @@ app.post('/api/chat', async (req, res) => {
         for (let i = 0; i < candidates.length; i++) {
             const name = candidates[i];
             try {
-                if (name === 'requesty') await streamRequesty(messages, system, ac.signal, onDelta, onThought);
+                if (name === 'kilo') await streamKilo(messages, system, ac.signal, onDelta, onThought);
                 else onDelta(await runCloudflare(messages, system, ac.signal));
                 lastErr = null;
                 break;
