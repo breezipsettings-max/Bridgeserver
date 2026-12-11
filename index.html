@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cluster Sync Engine</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0c7c75">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M6 17 12 6l6 11z' fill='none' stroke='%230c7c75' stroke-width='1.4' stroke-linejoin='round'/><g fill='%230c7c75'><circle cx='6' cy='17' r='2.6'/><circle cx='12' cy='6' r='2.6'/><circle cx='18' cy='17' r='2.6'/></g></svg>">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2390,6 +2392,66 @@ addFile = async function (f) {
 };
 applyLang();
 
+/* ---------- Round 20: Share link (read-only, kept inside the link), notifications through a service worker, installable app ---------- */
+let swReg = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').then(r => { swReg = r; }).catch(() => {});
+afterReply = function () { // phones only allow notifications through the service worker
+    if (!(document.hidden || !document.hasFocus())) return;
+    if (prefs.blink !== false) startBlink();
+    if (!prefs.notif || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const opts = { body: T('ready'), tag: 'cse-reply', renotify: true, icon: triUri('%2314b8a6') };
+    const direct = () => { try { const n = new Notification('Cluster Sync Engine', opts); n.onclick = () => { window.focus(); n.close(); }; } catch (e) { /* not allowed here */ } };
+    if (swReg && swReg.showNotification) swReg.showNotification('Cluster Sync Engine', opts).catch(direct); else direct();
+};
+async function packChat(obj) {
+    let bytes = new TextEncoder().encode(JSON.stringify(obj)), z = '0';
+    if ('CompressionStream' in window) { bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()); z = '1'; }
+    let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    return z + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function unpackChat(s) {
+    let bytes = Uint8Array.from(atob(s.slice(1).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    if (s[0] === '1') bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    return JSON.parse(new TextDecoder().decode(bytes));
+}
+{
+    const st = document.createElement('style');
+    st.textContent = '#shared-view{position:fixed;inset:0;z-index:9999;background:var(--bg);color:var(--ink);overflow:auto}#shared-view .sv-head{position:sticky;top:0;z-index:1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 20px;background:var(--bg);border-bottom:1px solid var(--line)}#shared-view .sv-head h1{font-size:16px;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#shared-view .sv-head small{color:var(--muted)}#shared-view .actions,#shared-view .uactions{display:none!important}';
+    document.head.append(st);
+}
+const shareBtn = el('button', 'icon-btn'); shareBtn.id = 'share-btn'; shareBtn.type = 'button'; shareBtn.title = 'Share a read-only link to this chat'; shareBtn.setAttribute('aria-label', 'Share chat');
+shareBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v7h14v-7"/></svg>';
+$('#incog-btn').before(shareBtn);
+shareBtn.onclick = async () => {
+    const c = activeChat();
+    if (!c || !c.messages.some(m => m.text)) { toast('Nothing to share yet. Send a message first.'); return; }
+    const msgs = c.messages.filter(m => m.text).map(m => { const o = { id: m.id, role: m.role, text: m.text + (m.attachments?.length ? '\n\n[Attached: ' + m.attachments.map(a => a.name).join(', ') + ']' : '') }; if (m.thought) o.thought = m.thought; return o; });
+    let link;
+    try { link = location.origin + location.pathname + '#share=' + await packChat({ v: 1, t: c.title, m: msgs }); } catch (e) { toast('Could not make a link: ' + e.message); return; }
+    if (link.length > 100000) { toast('This chat is too long for a link. Use Settings > Privacy > Export this chat instead.', 7000); return; }
+    try { await navigator.clipboard.writeText(link); toast('Link copied. Anyone with it can read this chat (pictures and file contents are left out).' + (link.length > 8000 ? ' It is long, so some apps may cut it off.' : ''), 7000); }
+    catch (e) { prompt('Copy this link:', link); }
+};
+async function showShared() {
+    const m = /^#share=(.+)$/.exec(location.hash); if (!m || $('#shared-view')) return;
+    let d; try { d = await unpackChat(m[1]); if (!d || !Array.isArray(d.m)) throw 0; } catch (e) { toast('This share link is damaged or was cut off.', 7000); return; }
+    const ov = el('div'); ov.id = 'shared-view';
+    const head = el('div', 'sv-head'), h1 = el('h1', null, d.t || 'Shared chat'), small = el('small', null, 'Shared chat · read-only');
+    const save = el('button', 'btn', 'Save a copy to my chats'), close = el('button', 'btn', 'Close');
+    save.type = close.type = 'button';
+    const leave = () => { history.replaceState(null, '', location.pathname + location.search); ov.remove(); };
+    close.onclick = leave;
+    save.onclick = () => {
+        chats.push({ id: uid(), title: ('Shared · ' + (d.t || 'chat')).slice(0, 60), updated: Date.now(), userTitled: true, messages: d.m.map(x => ({ ...x, id: uid(), ts: Date.now() })) });
+        activeId = chats[chats.length - 1].id; saveChats(); renderList(); renderThread(); leave(); toast('Saved to your chats.', 2500);
+    };
+    head.append(h1, small, save, close);
+    const th = el('div', 'thread');
+    d.m.forEach(x => { try { th.append(buildMsg(x, false)); } catch (e) { th.append(el('p', null, x.text)); } });
+    ov.append(head, th); document.body.append(ov);
+}
+addEventListener('hashchange', showShared);
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
@@ -2401,6 +2463,7 @@ if (adminToken()) $('#open-admin').hidden = false;
 fetch('/api/register-visitor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
 fetch('/api/config').then(r => r.json()).then(c => { config = c; addFreeOptions(c); buildVersion = c.version; refreshNotice(); }).catch(() => {}).finally(() => { bootDone = true; renderList(); });
 connectWS();
+showShared();
 })();
 </script>
 </body>
