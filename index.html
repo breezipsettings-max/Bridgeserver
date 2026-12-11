@@ -283,6 +283,8 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
 .edit-box { width: min(640px, 100%); padding: 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .edit-box textarea { min-height: 80px; font-size: 15.5px; }
 .edit-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.dl-main { color: var(--accent); font-weight: 600; }
+.icon-btn.on { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -414,6 +416,8 @@ const ago = ts => { const s = Math.round((Date.now() - ts) / 1000); return s < 6
 const FENCE = '```';
 
 const ICONS = {
+    up: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
+    down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     clip: '<path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
@@ -450,6 +454,7 @@ const APP_FACTS = [
     'About this app: it is called Cluster Sync Engine, a chat website hosted on Render with its code on GitHub (index.html is the whole front end, index.js is a Node/Express server).',
     'Replies come from Kilo Auto (default, via the server), Cloudflare Workers AI (Llama), or Puter models running in the visitor’s browser on their own Puter account. The server tries Kilo first and falls back to Cloudflare if Kilo is slow.',
     'The reasoning box only appears when the model itself returns reasoning; Llama has none. Users can attach images, text and code files, ZIPs and video frames.',
+    'If the user asks you to create a file (code, README, notes, a document), put the whole file in ONE fenced code block and write File: name.ext on its own line directly before it; the app turns that into a downloadable file with a Download button. ',
     'If asked who you are, say you are the assistant inside Cluster Sync Engine and name the underlying model only if you actually know it.'
 ].join(' ');
 const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat app. Be direct and accurate. Use Markdown, and put code in fenced blocks with a language tag. If the user attaches images, analyze them. If you cannot see an attached image, say so instead of guessing. ' + APP_FACTS;
@@ -539,13 +544,25 @@ function renderMarkdown(target, text, final) {
         const code = pre.querySelector('code');
         const lang = (code?.className.match(/language-([\w+#-]+)/) || [])[1] || '';
         if (final && code && lang && window.hljs && hljs.getLanguage(lang)) { try { hljs.highlightElement(code); } catch (e) { /* plain */ } }
+        const prev = pre.previousElementSibling;
+        const fm = prev && prev.tagName === 'P' && /^(?:file|filename)\s*:\s*`?([\w.\-\/]+\.\w{1,6})`?\s*$/i.exec(prev.textContent.trim());
+        const fname = fm ? fm[1].split('/').pop() : '';
+        if (fm) prev.remove();
+        const EXT = { javascript: 'js', js: 'js', typescript: 'ts', python: 'py', py: 'py', html: 'html', css: 'css', json: 'json', markdown: 'md', md: 'md', bash: 'sh', sh: 'sh', shell: 'sh', sql: 'sql', yaml: 'yml', yml: 'yml', xml: 'xml', java: 'java', c: 'c', cpp: 'cpp', csharp: 'cs', go: 'go', rust: 'rs', csv: 'csv' };
         const box = el('div', 'code');
         const bar = el('div', 'code-bar');
-        bar.append(el('span', null, lang || 'text'));
+        bar.append(el('span', null, fname || lang || 'text'));
+        const dl = el('button', 'copy' + (fname ? ' dl-main' : ''), 'Download');
+        dl.type = 'button'; dl.title = 'Save as a file';
+        dl.onclick = () => {
+            const a = el('a'); a.href = URL.createObjectURL(new Blob([pre.textContent], { type: 'text/plain;charset=utf-8' }));
+            a.download = fname || ('file.' + (EXT[lang.toLowerCase()] || 'txt')); document.body.append(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Saved ' + a.download);
+        };
         const btn = el('button', 'copy', 'Copy');
         btn.type = 'button';
         btn.onclick = () => copyText(pre.textContent).then(() => { btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy', 1800); }, () => {});
-        bar.append(btn);
+        const grp = el('span'); grp.append(dl, btn); bar.append(grp);
         pre.replaceWith(box);
         box.append(bar, pre);
     });
@@ -678,6 +695,14 @@ function paintAssistant(wrap, m, streaming) {
     const mk = (ic, label, cls, fn) => { const b = el('button', 'icon-btn ' + (cls || '')); b.type = 'button'; b.innerHTML = icon(ic); b.setAttribute('aria-label', label); b.title = label; b.onclick = fn; return b; };
     if (m.text) actions.append(mk('copy', 'Copy reply', '', () => copyText(m.text).then(() => toast('Copied.'), () => {})));
     actions.append(mk('refresh', m.error ? 'Try again' : 'Regenerate', 'regen', regenerate));
+    if (m.text && !m.error) ['up', 'down'].forEach(k => {
+        const b = mk(k, k === 'up' ? 'Good reply' : 'Bad reply', m.fb === k ? 'on' : '', () => {
+            m.fb = m.fb === k ? '' : k; saveChats();
+            actions.querySelectorAll('.fbk').forEach(x => x.classList.toggle('on', x.dataset.k === m.fb));
+            if (m.fb) toast('Thanks, noted.', 1400);
+        });
+        b.classList.add('fbk'); b.dataset.k = k; actions.append(b);
+    });
 }
 
 function renderThread() {
