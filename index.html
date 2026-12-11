@@ -352,6 +352,7 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
 .row .lbl, .row label.lbl { display: block; font-size: 15px; }
 .row small { display: block; margin-top: 3px; color: var(--muted); font-size: 13.5px; line-height: 1.4; }
 .row select, .row input[type=text], .row input:not([type]) { width: 230px; max-width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: var(--raised); outline: 0; font-size: 14.5px; }
+#set-provider, #set-model { width: 300px !important; }
 .row select:focus, .row input:focus, .row textarea:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .row.stack { display: block; }
 .row.stack textarea { width: 100%; margin-top: 10px; min-height: 130px; padding: 12px; border: 0; border-radius: 12px; background: var(--raised); outline: 0; resize: vertical; }
@@ -2188,6 +2189,27 @@ paintAssistant = function (wrap, m, streaming) {
     const mod = actions.querySelector('.modbtn');
     actions.insertBefore(b, mod ? mod.nextSibling : null);
 };
+
+/* ---------- Model chip: open Settings > Your AI and highlight "Where replies come from" ---------- */
+{
+    const st = document.createElement('style');
+    st.textContent = '.row.hl { outline: 2px solid var(--accent); outline-offset: 8px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); transition: background .4s, outline-color .4s; }';
+    document.head.append(st);
+}
+function openSettingsAt(tab, ids) {
+    openSettings();
+    showTab(tab);
+    setTimeout(() => {
+        const rows = ids.map(id => $('#' + id)?.closest('.row')).filter(Boolean);
+        if (!rows.length) return;
+        const calm = prefs.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+        rows[0].scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+        rows.forEach(r => r.classList.add('hl'));
+        $('#' + ids[0])?.focus({ preventScroll: true });
+        setTimeout(() => rows.forEach(r => r.classList.remove('hl')), 2600);
+    }, 260); // waits for the tab's short loading skeleton
+}
+$('#model-chip').onclick = () => openSettingsAt('ai', prefs.provider === 'puter' ? ['set-provider', 'set-model'] : ['set-provider']);
 
 /* ---------- boot ---------- */
 applyTheme();
