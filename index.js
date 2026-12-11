@@ -6,10 +6,91 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import OpenAI from 'openai';
+import { HttpProxyAgent } from 'http-proxy-agent';
+import { SocksProxyAgent } from 'socks-proxy-agent';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 const DAY = 24 * 60 * 60 * 1000;
+
+let proxyPool = [];
+
+// Automatically fetches the raw text proxy list from ProxyScrape and parses it line-by-line
+async function loadPublicProxies() {
+    try {
+        const res = await fetch('https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text', {
+            signal: AbortSignal.timeout(8000)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const textData = await res.text();
+
+        proxyPool = textData
+            .split('\n')
+            .map(line => line.trim())
+            .filter(line => line.length > 0 && line.includes('://'))
+            .map(line => {
+                const [protocol] = line.split('://');
+                return {
+                    url: line,
+                    protocol: protocol.toLowerCase()
+                };
+            });
+
+        console.log(`[Proxy Setup] Loaded ${proxyPool.length} active text-formatted proxy routing nodes.`);
+    } catch (err) {
+        console.error("[Proxy Setup] Failed to fetch proxy text list, running raw:", err.message);
+        proxyPool = [];
+    }
+}
+loadPublicProxies();
+setInterval(loadPublicProxies, 15 * 60 * 1000).unref();
+
+function pickProxy(used = new Set()) {
+    const available = proxyPool.filter(p => !used.has(p.url));
+    const list = available.length ? available : proxyPool;
+    if (!list.length) return null;
+    return list[Math.floor(Math.random() * list.length)];
+}
+
+function buildProxyAgent(proxy) {
+    if (!proxy?.url) return undefined;
+    if (proxy.protocol.startsWith('socks')) return new SocksProxyAgent(proxy.url);
+    return new HttpProxyAgent(proxy.url);
+}
+
+// Translation wrapper that automatically picks a random proxy and hops IPs if a 429 occurs
+async function fetchWithProxyHop(url, options = {}, maxHops = 5) {
+    const used = new Set();
+    let lastRes = null;
+    let lastErr = null;
+
+    for (let attempt = 0; attempt <= maxHops; attempt++) {
+        if (options.signal?.aborted) throw options.signal.reason || new Error('Aborted');
+
+        const proxy = attempt < maxHops ? pickProxy(used) : null;
+        if (proxy) used.add(proxy.url);
+        const agent = buildProxyAgent(proxy);
+
+        try {
+            const r = await fetch(url, {
+                ...options,
+                ...(agent ? { agent } : {})
+            });
+            if (r.status === 429 && attempt < maxHops && proxyPool.length > 0) {
+                lastRes = r;
+                continue;
+            }
+            return r;
+        } catch (err) {
+            if (options.signal?.aborted) throw err;
+            lastErr = err;
+            if (!proxy) break;
+        }
+    }
+
+    if (lastRes) return lastRes;
+    throw lastErr || new Error('Proxy hop failed.');
+}
 
 // ---------- Config (all optional except at least one AI provider) ----------
 const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET;
@@ -168,7 +249,7 @@ async function runCloudflare(messages, system, signal) {
     for (const acc of accounts) {
         if ((cooldowns[acc.index] || 0) > Date.now()) continue;
         try {
-            const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/ai/run/${model}`, {
+            const r = await fetchWithProxyHop(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/ai/run/${model}`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${acc.token}`, 'Content-Type': 'application/json' },
                 body,
