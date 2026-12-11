@@ -497,8 +497,8 @@ const ICONS = {
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
     keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
-    up: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
-    down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
+    thumbup: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
+    thumbdown: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     clip: '<path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
@@ -538,7 +538,7 @@ const APP_FACTS = [
     'If the user asks you to create a file (code, README, notes, a document), put the whole file in ONE fenced code block and write File: name.ext on its own line directly before it; the app turns that into a downloadable file with a Download button. ',
     'If asked who you are, say you are the assistant inside Cluster Sync Engine and name the underlying model only if you actually know it.'
 ].join(' ');
-const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat app. Be direct and accurate. Use Markdown, and put code in fenced blocks with a language tag. If the user attaches images, analyze them. If you cannot see an attached image, say so instead of guessing. ' + APP_FACTS;
+const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat app. Be direct and accurate. Use Markdown, and put code in fenced blocks with a language tag. If the user attaches images, analyze them. If you cannot see an attached image, say so instead of guessing. Do not start a reply with a heading; use headings only in long answers. ' + APP_FACTS;
 
 /* ---------- state & persistence ---------- */
 const PREF_KEY = 'cse.prefs.v2', CHAT_KEY = 'cse.chats.v2', ACTIVE_KEY = 'cse.active', ADMIN_TOKEN_KEY = 'cse.admin';
@@ -778,7 +778,7 @@ function paintAssistant(wrap, m, streaming) {
     if (m.text) actions.append(mk('copy', 'Copy reply', '', () => copyText(m.text).then(() => toast('Copied.'), () => {})));
     actions.append(mk('refresh', m.error ? 'Try again' : 'Regenerate', 'regen', regenerate));
     if (m.text && !m.error) ['up', 'down'].forEach(k => {
-        const b = mk(k, k === 'up' ? 'Good reply' : 'Bad reply', m.fb === k ? 'on' : '', () => {
+        const b = mk(k === 'up' ? 'thumbup' : 'thumbdown', k === 'up' ? 'Good reply' : 'Bad reply', m.fb === k ? 'on' : '', () => {
             m.fb = m.fb === k ? '' : k; saveChats();
             actions.querySelectorAll('.fbk').forEach(x => x.classList.toggle('on', x.dataset.k === m.fb));
             if (m.fb) toast('Thanks, noted.', 1400);
@@ -1139,7 +1139,7 @@ async function aiTitle(chat) {
             }
         }
         const t = out.split('\n').map(x => x.trim()).find(Boolean)?.replace(/^(title\s*:\s*)/i, '').replace(/^["'“”*#\s]+|["'“”*.!?\s]+$/g, '');
-        if (!t || t.length > 60 || t.split(/\s+/).length > 9 || chat.userTitled) return;
+        if (!t || /cluster sync/i.test(t) || t.length > 60 || t.split(/\s+/).length > 9 || chat.userTitled) return;
         chat.title = t;
         saveChats(); renderList();
         if (chat.id === activeId) { $('#chat-title').textContent = t; document.title = `${t} · Cluster Sync Engine`; }
