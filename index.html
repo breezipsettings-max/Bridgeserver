@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cluster Sync Engine</title>
 <link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="theme-color" content="#0c7c75">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M6 17 12 6l6 11z' fill='none' stroke='%230c7c75' stroke-width='1.4' stroke-linejoin='round'/><g fill='%230c7c75'><circle cx='6' cy='17' r='2.6'/><circle cx='12' cy='6' r='2.6'/><circle cx='18' cy='17' r='2.6'/></g></svg>">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
@@ -2451,6 +2452,21 @@ async function showShared() {
     ov.append(head, th); document.body.append(ov);
 }
 addEventListener('hashchange', showShared);
+
+/* ---------- Install as an app (in-page button) ---------- */
+let installEv = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; });
+addEventListener('appinstalled', () => { installEv = null; $('#row-install').hidden = true; toast('Installed. Open it from your apps.', 4000); });
+{
+    const row = el('div', 'row'); row.id = 'row-install';
+    row.innerHTML = '<div><span class="lbl">Install as an app</span><small>Opens in its own window with its own icon.</small></div><button class="btn" id="btn-install" type="button">Install</button>';
+    $('[data-panel="profile"]').append(row);
+    if (matchMedia('(display-mode: standalone)').matches) row.hidden = true;
+    $('#btn-install').onclick = async () => {
+        if (!installEv) { toast('Use your browser menu: in Chrome or Edge choose Install app (or Cast, save and share > Install page as app). On iPhone: Share > Add to Home Screen.', 9000); return; }
+        installEv.prompt(); await installEv.userChoice; installEv = null;
+    };
+}
 
 /* ---------- boot ---------- */
 applyTheme();
