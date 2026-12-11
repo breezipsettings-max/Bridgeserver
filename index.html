@@ -747,7 +747,7 @@ function renderMarkdown(target, text, final) {
         dl.onclick = () => {
             const a = el('a'); a.href = URL.createObjectURL(new Blob([pre.textContent], { type: 'text/plain;charset=utf-8' }));
             a.download = fname || ('file.' + (EXT[lang.toLowerCase()] || 'txt')); document.body.append(a); a.click(); a.remove();
-            setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Saved ' + a.download);
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(tf('Saved {0}', a.download));
         };
         const btn = el('button', 'copy', 'Copy');
         btn.type = 'button';
@@ -780,7 +780,7 @@ function renderList() {
     if (!nArch && showArchived) showArchived = false;
     const tg = $('#toggle-arch');
     tg.hidden = !nArch;
-    tg.lastChild.textContent = showArchived ? 'Back to chats' : 'Archived chats (' + nArch + ')';
+    tg.lastChild.textContent = showArchived ? 'Back to chats' : tf('Archived chats ({0})', nArch);
     const sl = document.querySelector('.side-label'); if (sl && !sl.dataset.k) { sl.dataset.k = '1'; }
     const items = [...chats].filter(c => !c.incognito && !!c.archived === showArchived).sort((a, b) => (!!b.starred - !!a.starred) || b.updated - a.updated)
         .filter(c => !q || c.title.toLowerCase().includes(q) || (c.folder || '').toLowerCase().includes(q) || c.messages.some(m => (m.text || '').toLowerCase().includes(q)));
@@ -796,13 +796,13 @@ function renderList() {
         if (!showArchived && anyStar && !c.starred && (i === 0 || items[i - 1].starred)) listEl.append(el('div', 'side-label', 'Recents'));
 
         const row = el('div', 'chat-item' + (c.id === activeId ? ' active' : ''));
-        const open = el('button', 'chat-open', c.title);
+        const open = el('button', 'chat-open', titleOf(c));
         if (c.folder) { const tag = el('span', 'folder-tag', c.folder); tag.title = 'Show chats in ' + c.folder; tag.onclick = e => { e.stopPropagation(); $('#search').value = c.folder; renderList(); }; open.prepend(tag); }
         open.type = 'button';
         open.onclick = () => selectChat(c.id);
         const acts = el('span', 'chat-actions');
         const ren = el('button', 'icon-btn'); ren.type = 'button'; ren.innerHTML = icon('pencil'); ren.setAttribute('aria-label', 'Rename ' + c.title);
-        ren.onclick = () => { const t = prompt('Rename chat', c.title); if (t && t.trim()) { c.title = t.trim().slice(0, 60); c.userTitled = true; saveChats(); renderList(); if (c.id === activeId) $('#chat-title').textContent = c.title; } };
+        ren.onclick = () => { const t = prompt('Rename chat', c.title); if (t && t.trim()) { c.title = t.trim().slice(0, 60); delete c.titleTr; c.userTitled = true; saveChats(); renderList(); if (c.id === activeId) $('#chat-title').textContent = c.title; } };
         const del = el('button', 'icon-btn'); del.type = 'button'; del.innerHTML = icon('trash'); del.setAttribute('aria-label', 'Delete ' + c.title);
         del.onclick = () => deleteChat(c.id);
         const st = el('button', 'icon-btn' + (c.starred ? ' on' : '')); st.type = 'button';
@@ -841,11 +841,11 @@ const SUGGESTIONS = [
 function emptyState() {
     const wrap = el('section', 'empty');
     const hr = new Date().getHours(), hi = T(hr < 5 ? 'g0' : hr < 12 ? 'g1' : hr < 18 ? 'g2' : 'g3');
-    wrap.append(el('h2', null, hi + (prefs.greet && prefs.name.trim() ? ', ' + prefs.name.trim() : '') + '. ' + T('ask')), el('p', null, 'Ask a question, paste code, or drop in a screenshot and I will read it.'));
+    wrap.append(el('h2', null, hi + (prefs.greet && prefs.name.trim() ? ', ' + prefs.name.trim() : '') + '. ' + T('ask')), el('p', null, tt('Ask a question, paste code, or drop in a screenshot and I will read it.')));
     const grid = el('div', 'sugg');
     SUGGESTIONS.forEach(s => {
         const b = el('button'); b.type = 'button';
-        b.append(el('span', null, s.label), el('small', null, s.sub));
+        b.append(el('span', null, tt(s.label)), el('small', null, tt(s.sub)));
         b.onclick = () => { input.value = s.prompt; autosize(); input.focus(); if (s.attach) $('#file').click(); if (s.web && !prefs.web) { prefs.web = true; savePrefs(); paintWeb(); } };
         grid.append(b);
     });
@@ -916,9 +916,9 @@ function paintAssistant(wrap, m, streaming) {
     if (m.thought) $('.thought-body', th).textContent = m.thought;
     if (!m.text && streaming) {
         let t = body.querySelector('.thinking');
-        if (!t) { body.innerHTML = '<div class="thinking">' + markSVG() + '<span>Thinking…</span><span class="secs"></span></div>'; t = body.querySelector('.thinking'); }
+        if (!t) { body.innerHTML = '<div class="thinking">' + markSVG() + '<span>' + tt('Thinking…') + '</span><span class="secs"></span></div>'; t = body.querySelector('.thinking'); }
         const secs = t.querySelector('.secs'), t0 = m._t0 || (m._t0 = Date.now());
-        const upd = () => { if (!secs.isConnected) return; const s = Math.round((Date.now() - t0) / 1000); secs.textContent = s >= 3 ? s + 's' + (s >= 15 ? ' · the model is slow, still waiting' : '') : ''; setTimeout(upd, 1000); };
+        const upd = () => { if (!secs.isConnected) return; const s = Math.round((Date.now() - t0) / 1000); secs.textContent = s >= 3 ? s + 's' + (s >= 15 ? ' · ' + tt('the model is slow, still waiting') : '') : ''; setTimeout(upd, 1000); };
         if (!secs.dataset.on) { secs.dataset.on = '1'; upd(); }
     }
     else renderMarkdown(body, m.text, !streaming);
@@ -947,8 +947,7 @@ function paintAssistant(wrap, m, streaming) {
 function renderThread() {
     const c = activeChat();
     thread.replaceChildren();
-    $('#chat-title').textContent = c?.title || 'New chat';
-    document.title = c ? `${c.title} · Cluster Sync Engine` : 'Cluster Sync Engine';
+    paintTitle();
     if (!c || !c.messages.length) thread.append(emptyState());
     else {
         c.messages.forEach(m => thread.append(buildMsg(m, false)));
@@ -1110,7 +1109,7 @@ function refreshNotice() {
             const m = PUTER_MODELS.find(x => x[0] === prefs.puterModel);
             if (m && !m[2]) msg = `${m[1]} can’t read images. Open Settings and pick a model marked “images”.`;
         } else if (config && !config.vision) {
-            msg = 'The server has no vision model set up, so it can’t read images. Open Settings and choose a Puter model marked “images”.';
+            msg = tt('The server has no vision model set up, so it can’t read images. Open Settings and choose a Puter model marked “images”.');
         }
     }
     noticeEl.textContent = msg;
@@ -1185,7 +1184,7 @@ async function serverStream(messages, signal, h) {
 }
 
 async function puterStream(messages, signal, h) {
-    if (!window.puter) throw new Error('Puter failed to load. Check your connection or switch to a server model in Settings.');
+    if (!window.puter) throw new Error(tt('Puter failed to load. Check your connection or switch to a server model in Settings.'));
     const system = BASE_SYSTEM + (extraSystem() ? '\n\nUser’s custom instructions and style:\n' + extraSystem() : '');
     const last = messages[messages.length - 1], history = messages.slice(0, -1);
     const opts = { model: prefs.puterModel, stream: true };
@@ -1269,7 +1268,7 @@ async function generate(chat) {
         abortCtl = null;
         setBusy(false);
     }
-    if (!m.error && !m.stopped && !m.text) m.error = m.thought ? 'The model spent its whole budget on reasoning and wrote no answer. Try again, or turn Think off, or pick another model in Settings.' : 'The model sent back an empty reply. Try again.';
+    if (!m.error && !m.stopped && !m.text) m.error = m.thought ? tt('The model spent its whole budget on reasoning and wrote no answer. Try again, or turn Think off, or pick another model in Settings.') : tt('The model sent back an empty reply. Try again.');
     if (m.stopped && !m.text) { chat.messages.pop(); node.remove(); }
     else { paintAssistant(node, m, false); sessionTokens += Math.round(m.text.length / 4); }
     chat.updated = Date.now();
@@ -1283,7 +1282,7 @@ async function aiTitle(chat) {
     const u = chat.messages.find(m => m.role === 'user'), a = chat.messages.find(m => m.role === 'assistant' && m.text);
     if (!u || !a) return;
     chat.aiTitled = true;
-    const ask = `Write a short title for this chat: 2 to 5 words, no quotes, no trailing punctuation. Reply with ONLY the title.\n\nUser: ${(u.text || (u.attachments?.[0]?.name ? 'Attached ' + u.attachments[0].name : '')).slice(0, 500)}\n\nAssistant: ${a.text.slice(0, 500)}`;
+    const ask = `Write a short title for this chat: 2 to 5 words, no quotes, no trailing punctuation.${(prefs.lang || 'en') !== 'en' && LANGS.find(x => x.code === prefs.lang) ? ' Write the title in ' + LANGS.find(x => x.code === prefs.lang).en + '.' : ''} Reply with ONLY the title.\n\nUser: ${(u.text || (u.attachments?.[0]?.name ? 'Attached ' + u.attachments[0].name : '')).slice(0, 500)}\n\nAssistant: ${a.text.slice(0, 500)}`;
     try {
         const res = await fetch('/api/chat', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45000),
@@ -1305,7 +1304,7 @@ async function aiTitle(chat) {
         }
         const t = out.split('\n').map(x => x.trim()).find(Boolean)?.replace(/^(title\s*:\s*)/i, '').replace(/^["'“”*#\s]+|["'“”*.!?\s]+$/g, '');
         if (!t || /cluster sync/i.test(t) || t.length > 60 || t.split(/\s+/).length > 9 || chat.userTitled) return;
-        chat.title = t;
+        chat.title = t; delete chat.titleTr;
         saveChats(); renderList();
         if (chat.id === activeId) { $('#chat-title').textContent = t; document.title = `${t} · Cluster Sync Engine`; }
     } catch (e) { /* keep the first-message title */ }
@@ -1393,14 +1392,14 @@ function updateUsage() {
     const u = $('#usage');
     u.replaceChildren();
     if (!prefs.usage) return;
-    if (lastLatency != null) u.append(el('span', null, `${fmtMs(lastLatency)} to first word`));
-    if (rtt != null) u.append(el('span', null, `${fmtMs(rtt)} ping`));
-    if (sessionTokens) u.append(el('span', null, `~${fmtNum(sessionTokens)} tokens`));
+    if (lastLatency != null) u.append(el('span', null, tf('{0} to first word', fmtMs(lastLatency))));
+    if (rtt != null) u.append(el('span', null, tf('{0} ping', fmtMs(rtt))));
+    if (sessionTokens) u.append(el('span', null, tf('~{0} tokens', fmtNum(sessionTokens))));
 }
 
 /* ---------- connection ---------- */
 let ws, wsTry = 0, pingTimer, pingSent = 0, buildVersion = null;
-function setConn(on) { $('#conn').classList.toggle('on', on); $('#conn span').textContent = on ? 'Live' : 'Reconnecting…'; }
+function setConn(on) { $('#conn').classList.toggle('on', on); $('#conn span').textContent = on ? tt('Live') : tt('Reconnecting…'); }
 function showBanner() { $('#banner').hidden = false; }
 async function checkVersion() {
     try {
@@ -1677,7 +1676,7 @@ $('#open-clearname').onclick = () => { pmenu.hidden = true; prefs.name = ''; sav
 $('#btn-export-all').onclick = () => {
     if (!chats.length) { toast('No chats to export yet.'); return; }
     const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(chats.filter(c => !c.incognito).map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: (m.attachments || []).map(x => ({ name: x.name, size: x.size, kind: x.kind })) })) })), null, 2)], { type: 'application/json' }));
-    a.download = 'cluster-sync-chats.json'; document.body.append(a); a.click(); a.remove(); toast('Exported ' + chats.length + ' chats.');
+    a.download = 'cluster-sync-chats.json'; document.body.append(a); a.click(); a.remove(); toast(tf('Exported {0} chats.', chats.length));
 };
 let bootDone = false; const _rl = renderList;
 renderList = function () {
@@ -1885,11 +1884,11 @@ extraSystem = function () {
     const g = curGem();
     return [g ? `Act as the custom assistant "${g.name}". Follow these instructions in every reply:\n${g.instr.slice(0, 1500)}` : '', _esG()].filter(Boolean).join('\n\n');
 };
-function refreshGemLabel() { const g = curGem(), l = $('#gem-label'); l.hidden = !g; if (g) l.textContent = 'Gem · ' + g.name; }
+function refreshGemLabel() { const g = curGem(), l = $('#gem-label'); l.hidden = !g; if (g) l.textContent = tt('Gem') + ' · ' + g.name; }
 function startGem(id) {
     if (busy) { toast('Wait for the reply to finish, or stop it first.'); return; }
     gemsDlg.close(); newChat(); pendingGem = id; refreshGemLabel(); input.focus();
-    toast('New chat with the “' + gemById(id).name + '” Gem.', 2200);
+    toast(tf('New chat with the “{0}” Gem.', gemById(id).name), 2200);
 }
 function renderGems(edit) {
     const body = $('#gems-body'); body.replaceChildren();
@@ -1915,7 +1914,7 @@ function renderGems(edit) {
         if (mine) {
             const e = el('button', 'btn', 'Edit'), d = el('button', 'btn danger', 'Delete'); e.type = d.type = 'button';
             e.onclick = () => renderGems(g);
-            d.onclick = () => { if (!confirm('Delete the Gem “' + g.name + '”?')) return; prefs.gems = prefs.gems.filter(x => x.id !== g.id); savePrefs(); renderGems(); };
+            d.onclick = () => { if (!confirm(tf('Delete the Gem “{0}”?', g.name))) return; prefs.gems = prefs.gems.filter(x => x.id !== g.id); savePrefs(); renderGems(); };
             a.append(e, d);
         }
         c.append(t, a); return c;
@@ -2161,7 +2160,7 @@ function openCanvas(text, title) {
         $('#cv-dl').onclick = () => {
             const name = /\.\w{1,6}$/.test(cv.dataset.name) ? cv.dataset.name : 'canvas.txt';
             const a = el('a'); a.href = URL.createObjectURL(new Blob([$('#cv-text').value], { type: 'text/plain;charset=utf-8' })); a.download = name;
-            document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Saved ' + name);
+            document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(tf('Saved {0}', name));
         };
         const ask = () => {
             if (busy) { toast('Wait for the current reply to finish first.', 2500); return; }
@@ -2650,24 +2649,24 @@ function renderAct(force) {
     const steps = [], secs = actRun ? Math.round(((actRun.end || Date.now()) - actRun.t0) / 1000) : 0;
     if (!u) steps.push({ s: 'run', t: 'Nothing running yet', d: 'Send a message and the steps appear here.' });
     else {
-        steps.push({ s: 'done', t: 'Message sent', d: u.attachments?.length ? 'Attached: ' + u.attachments.map(x => x.name).join(', ') : '' });
+        steps.push({ s: 'done', t: 'Message sent', d: u.attachments?.length ? tt('Attached') + ': ' + u.attachments.map(x => x.name).join(', ') : '' });
         const a = m && m.role === 'assistant' ? m : null;
         if (busy && !a && prefs.web) steps.push({ s: 'run', t: 'Searching the web', d: '' });
-        if (a?.sources?.length) steps.push({ s: 'done', t: 'Searched the web', d: a.sources.length + ' sources' });
+        if (a?.sources?.length) steps.push({ s: 'done', t: 'Searched the web', d: tf('{0} sources', a.sources.length) });
         if (a) {
-            if (busy && !a.thought && !a.text) steps.push({ s: 'run', t: 'Waiting for the model', d: secs + ' s' });
+            if (busy && !a.thought && !a.text) steps.push({ s: 'run', t: 'Waiting for the model', d: tf('{0} s', secs) });
             if (shortThink) steps.push({ s: 'run', t: 'Retrying with a short-thinking hint', d: 'The first try used its whole budget on reasoning.' });
-            if (a.thought) steps.push({ s: busy && !a.text ? 'run' : 'done', t: 'Reasoning', d: a.thought.length + ' characters', think: a.thought.slice(-800) });
-            if (a.text) steps.push({ s: busy ? 'run' : 'done', t: 'Writing the reply', d: a.text.length + ' characters' });
+            if (a.thought) steps.push({ s: busy && !a.text ? 'run' : 'done', t: 'Reasoning', d: tf('{0} characters', a.thought.length), think: a.thought.slice(-800) });
+            if (a.text) steps.push({ s: busy ? 'run' : 'done', t: 'Writing the reply', d: tf('{0} characters', a.text.length) });
             if (!busy && a.error) steps.push({ s: 'err', t: 'Stopped', d: a.error });
-            else if (!busy && a.text) steps.push({ s: 'done', t: 'Finished', d: actRun?.end ? secs + ' s' : '' });
+            else if (!busy && a.text) steps.push({ s: 'done', t: 'Finished', d: actRun?.end ? tf('{0} s', secs) : '' });
         }
     }
     const sig = JSON.stringify(steps); if (force !== true && sig === actSig) return; actSig = sig;
     const body = $('#act-body'); body.replaceChildren();
     steps.forEach(s => {
         const r = el('div', 'act-step ' + s.s), x = el('div'); r.append(el('span', 'act-dot'));
-        x.append(el('b', null, s.t)); if (s.d) x.append(el('small', null, s.d)); if (s.think) x.append(el('div', 'act-think', s.think));
+        x.append(el('b', null, tt(s.t))); if (s.d) x.append(el('small', null, tt(s.d))); if (s.think) x.append(el('div', 'act-think', s.think));
         r.append(x); body.append(r);
     });
     const th = body.querySelector('.act-think'); if (th) th.scrollTop = th.scrollHeight;
@@ -2715,7 +2714,7 @@ buildWire = function (chat) {
 };
 
 const _rgC = refreshGemLabel;
-refreshGemLabel = function () { _rgC(); const c = curChar(), l = $('#gem-label'); if (c) { l.hidden = false; l.textContent = 'Character · ' + c.name; } };
+refreshGemLabel = function () { _rgC(); const c = curChar(), l = $('#gem-label'); if (c) { l.hidden = false; l.textContent = tt('Character') + ' · ' + c.name; } };
 
 function startChar(id) {
     if (busy) { toast('Wait for the reply to finish, or stop it first.'); return; }
@@ -2724,7 +2723,7 @@ function startChar(id) {
     const chat = { id: uid(), title: c.name, userTitled: true, charId: c.id, updated: Date.now(), messages: [{ id: uid(), role: 'assistant', text: c.greeting || ('Hi, I’m ' + c.name + '.'), ts: Date.now(), greeting: true, attachments: [] }] };
     if (incogNext) { chat.incognito = true; incogNext = false; }
     chats.push(chat); activeId = chat.id; saveChats(); renderList(); renderThread(); appEl.classList.remove('open'); input.focus();
-    toast('New chat with ' + c.name + '.', 2200);
+    toast(tf('New chat with {0}.', c.name), 2200);
 }
 
 const charsDlg = document.createElement('dialog');
@@ -2765,7 +2764,7 @@ function renderChars(edit) {
         if (mine) {
             const e = el('button', 'btn', 'Edit'), x = el('button', 'btn danger', 'Delete'); e.type = x.type = 'button';
             e.onclick = () => renderChars(c);
-            x.onclick = () => { if (!confirm('Delete the character “' + c.name + '”?')) return; prefs.chars = prefs.chars.filter(y => y.id !== c.id); savePrefs(); renderChars(); };
+            x.onclick = () => { if (!confirm(tf('Delete the character “{0}”?', c.name))) return; prefs.chars = prefs.chars.filter(y => y.id !== c.id); savePrefs(); renderChars(); };
             a.append(e, x);
         }
         d.append(t, a); return d;
@@ -2785,7 +2784,7 @@ function rewindTo(m) {
     const i = c.messages.findIndex(x => x.id === m.id); if (i < 0) return;
     const n = c.messages.length - 1 - i;
     if (n <= 0) { toast('That is already the latest message.'); return; }
-    if (!confirm('Rewind to here? The ' + n + ' message' + (n > 1 ? 's' : '') + ' after this one will be removed.')) return;
+    if (!confirm(tf('Rewind to here? {0} later message(s) will be removed.', n))) return;
     c.messages.length = i + 1; c.updated = Date.now(); saveChats(); renderThread(); renderList(); input.focus();
 }
 const _paC = paintAssistant;
@@ -2799,6 +2798,152 @@ paintAssistant = function (wrap, m, streaming) {
     b.innerHTML = svgI('<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'); b.onclick = () => rewindTo(m);
     actions.append(b);
 };
+
+/* ---------- Round 24: translate everything (dynamic text, toasts, speed readout, chat titles, notifications) ---------- */
+/* tl = look up only, tt = look up and queue for AI translation, tf = template with {0}, {1}... */
+function tl(s) { try { return (prefs.lang || 'en') === 'en' ? s : (trDict[s] || s); } catch (e) { return s; } }
+function tt(s) {
+    try {
+        if ((prefs.lang || 'en') === 'en') return s;
+        const v = trDict[s]; if (v) return v;
+        if (!trFailed.has(s) && !trQueue.has(s) && trQueue.size < 300) { trQueue.add(s); clearTimeout(trTimer); trTimer = setTimeout(trFlush, 1200); }
+    } catch (e) { /* not ready yet */ }
+    return s;
+}
+function tf(tpl, ...a) { return tt(tpl).replace(/\{(\d+)\}/g, (m, i) => (a[i] != null ? a[i] : m)); }
+const _toastT = toast;
+toast = function (msg, ms) { return _toastT(tl(msg), ms); };
+{ const _c = window.confirm.bind(window), _p = window.prompt.bind(window), _a = window.alert.bind(window);
+  window.confirm = m => _c(tl(m)); window.prompt = (m, d) => _p(tl(m), d); window.alert = m => _a(tl(m)); }
+
+/* chat titles: new ones are written in the chosen language, old English ones are translated once and cached on the chat (titleTr) */
+function titleOf(c) { const l = prefs.lang || 'en'; return l !== 'en' && c.titleTr && c.titleTr[l] ? c.titleTr[l] : c.title; }
+function paintTitle() {
+    const c = activeChat(), t = c ? titleOf(c) : tt('New chat');
+    $('#chat-title').textContent = t;
+    document.title = c ? `${t} · Cluster Sync Engine` : 'Cluster Sync Engine';
+}
+let trTitleBusy = false;
+async function trTitles() {
+    const lang = prefs.lang || 'en'; if (lang === 'en' || trTitleBusy) return;
+    const L = LANGS.find(x => x.code === lang); if (!L) return;
+    const todo = chats.filter(c => !c.incognito && c.title && c.title !== 'New chat' && /[A-Za-z]{3}/.test(c.title) && !(c.titleTr && c.titleTr[lang]));
+    if (!todo.length) return;
+    trTitleBusy = true; const gen = trGen;
+    try {
+        for (let i = 0; i < todo.length; i += 25) {
+            const part = todo.slice(i, i + 25);
+            const arr = await trAsk(part.map(c => c.title), L.en, trCtl || new AbortController());
+            if (gen !== trGen) return;
+            part.forEach((c, j) => { c.titleTr = Object.assign(c.titleTr || {}, { [lang]: arr[j] }); });
+            saveChats(); renderList(); paintTitle();
+        }
+    } catch (e) { /* titles stay in English; they are tried again next time the language is applied */ }
+    finally { trTitleBusy = false; }
+}
+
+/* a more reliable translator: fast providers first, then the chosen one, with retries */
+function trOrder() {
+    const ids = (typeof config !== 'undefined' && config && config.free) ? config.free.map(f => f.id) : [];
+    return [...new Set([ids.includes('groq') && 'groq', ids.includes('gemini') && 'gemini', 'cloudflare', prefs.provider === 'puter' ? 'kilo' : prefs.provider, 'kilo'].filter(Boolean))];
+}
+askServer = async function (prompt, ms, extra, prov) {
+    const sig = AbortSignal.any ? AbortSignal.any([extra, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: sig, body: JSON.stringify({ provider: prov || (prefs.provider === 'puter' ? 'kilo' : prefs.provider), messages: [{ role: 'user', content: prompt }], system: '' }) });
+    if (!res.ok || !res.body) throw new Error('server ' + res.status);
+    const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', out = '';
+    for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+            if (!line.startsWith('data:')) continue;
+            try { const ev = JSON.parse(line.slice(5)); if (ev.delta) out += ev.delta; } catch (e) { /* skip */ }
+        }
+    }
+    return out;
+};
+trAsk = async function (strings, langName, ctl) {
+    const prompt = `Translate these user-interface strings from English to ${langName}. Reply immediately with ONLY a JSON array of exactly ${strings.length} strings in the same order, no commentary. Keep product names (Cluster Sync Engine, Kilo, Puter, Cloudflare, Groq, Gemini, OpenRouter, Llama, Claude, GPT, DeepSeek, Grok), keyboard keys, emoji, symbols and placeholders like {0} or {1} exactly as they are. "Gems" means customizable AI assistants and "Characters" means roleplay characters: translate those words by meaning. Use short, natural app wording.\n\n${JSON.stringify(strings)}`;
+    let last;
+    for (const p of trOrder()) {
+        try {
+            const out = await askServer(prompt, 70000, ctl.signal, p);
+            const a = out.indexOf('['), b = out.lastIndexOf(']');
+            const arr = JSON.parse(out.slice(a, b + 1));
+            if (!Array.isArray(arr) || arr.length !== strings.length || arr.some(x => typeof x !== 'string' || !x.trim())) throw new Error('bad translation reply');
+            return arr.map(x => x.trim());
+        } catch (e) { last = e; if (ctl.signal.aborted) throw e; }
+    }
+    throw last || new Error('translation failed');
+};
+
+/* every fixed piece of text that code (not the HTML) puts on screen, so it can be translated ahead of time */
+const RU_X = {
+    'Ask a question, paste code, or drop in a screenshot and I will read it.': 'Задайте вопрос, вставьте код или перетащите скриншот — я всё прочитаю.',
+    'Review a screenshot': 'Разбор скриншота', 'Attach an image and ask what to improve': 'Прикрепите изображение и спросите, что улучшить',
+    'Explain some code': 'Объяснить код', 'Paste it or attach the file': 'Вставьте его или прикрепите файл',
+    'Debug an error': 'Разобрать ошибку', 'Share the message and what you tried': 'Покажите сообщение и что вы уже пробовали',
+    'Write a README': 'Написать README', 'Describe the project in a sentence': 'Опишите проект одним предложением',
+    'Daily check-in': 'Ежедневный разговор', 'A short chat about how you are doing': 'Короткий разговор о том, как у вас дела',
+    'Daily brief': 'Сводка дня', 'Today’s top news in one minute (turns Web on)': 'Главные новости за минуту (включает Веб)',
+    'Language practice': 'Языковая практика', 'Chat in a language and get gentle corrections': 'Общайтесь на выбранном языке и получайте мягкие исправления',
+    'Journal with me': 'Дневник вместе', 'Reflect on your day, one question at a time': 'Подумайте о своём дне — по одному вопросу',
+    'Characters': 'Персонажи', 'Character': 'Персонаж', 'Gems': 'Помощники', 'Gem': 'Помощник', 'Your Gems': 'Ваши помощники', 'New Gem': 'Новый помощник', 'Save Gem': 'Сохранить помощника',
+    'Give the Gem a name and instructions.': 'Дайте помощнику название и инструкции.',
+    'Writing editor': 'Редактор текстов', 'Code reviewer': 'Проверка кода', 'Study coach': 'Наставник по учёбе', 'Cover letter writer': 'Автор сопроводительных писем', 'Fitness advisor': 'Фитнес-советник', 'Legal document reviewer': 'Проверка юридических документов', 'Brainstormer': 'Мозговой штурм',
+    'Live': 'В сети', 'Reconnecting…': 'Переподключение…', 'Thinking…': 'Думаю…', 'the model is slow, still waiting': 'модель отвечает медленно, всё ещё жду',
+    '{0} to first word': '{0} до первого слова', '{0} ping': 'пинг {0}', '~{0} tokens': '~{0} токенов',
+    'Message sent': 'Сообщение отправлено', 'Searched the web': 'Поиск в интернете выполнен', 'Attached': 'Вложено', 'Retrying with a short-thinking hint': 'Повтор с подсказкой думать коротко',
+    'The first try used its whole budget on reasoning.': 'В первой попытке весь лимит ушёл на рассуждения.', 'Send a message and the steps appear here.': 'Отправьте сообщение — здесь появятся шаги.',
+    '{0} sources': 'Источников: {0}', '{0} characters': 'Символов: {0}', '{0} s': '{0} с',
+    'Admin session expired.': 'Сессия администратора истекла.', 'Chat archived. Find it under Archived chats.': 'Чат в архиве. Найдите его в разделе «Архивные чаты».', 'Chat restored.': 'Чат восстановлен.',
+    'Copied.': 'Скопировано.', 'Copy was blocked by the browser.': 'Браузер заблокировал копирование.', 'Could not read that image.': 'Не удалось прочитать это изображение.', 'Name cleared.': 'Имя удалено.',
+    'No archived chats.': 'Нет архивных чатов.', 'No chats match.': 'Нет подходящих чатов.', 'No chats to export yet.': 'Пока нет чатов для экспорта.', 'Nothing to export in this chat yet.': 'В этом чате пока нечего экспортировать.',
+    'Only the first 5 minutes of the video were used.': 'Использованы только первые 5 минут видео.', 'Profile photo updated.': 'Фото профиля обновлено.',
+    'Puter failed to load. Check your connection or switch to a server model in Settings.': 'Не удалось загрузить Puter. Проверьте подключение или выберите серверную модель в настройках.',
+    'Puter request failed.': 'Запрос к Puter не удался.', 'Request failed.': 'Запрос не удался.', 'Screenshot cancelled or not allowed here.': 'Скриншот отменён или здесь не разрешён.', 'Something went wrong.': 'Что-то пошло не так.',
+    'Stop the reply before archiving this chat.': 'Остановите ответ, прежде чем архивировать чат.', 'Stop the reply before deleting this chat.': 'Остановите ответ, прежде чем удалять чат.',
+    'Thanks, noted.': 'Спасибо, учту.', 'That is already the latest message.': 'Это уже последнее сообщение.', 'The model sent back an empty reply. Try again.': 'Модель прислала пустой ответ. Попробуйте ещё раз.',
+    'The model spent its whole budget on reasoning and wrote no answer. Try again, or turn Think off, or pick another model in Settings.': 'Модель потратила весь лимит на рассуждения и не написала ответ. Попробуйте ещё раз, выключите «Думать» или выберите другую модель в настройках.',
+    'The model used its whole budget on reasoning. Retrying with a short-thinking hint…': 'Модель потратила весь лимит на рассуждения. Повторяю с подсказкой думать коротко…',
+    'The server has no vision model set up, so it can’t read images. Open Settings and choose a Puter model marked “images”.': 'На сервере не настроена модель с поддержкой изображений, поэтому он не может читать картинки. Откройте настройки и выберите модель Puter с пометкой «images».',
+    'Type or paste the text in the box first, then choose this.': 'Сначала введите или вставьте текст в поле, затем выберите это.', 'Wait for the reply to finish, or stop it first.': 'Дождитесь окончания ответа или сначала остановите его.',
+    'You can attach up to 12 files at once.': 'Можно прикрепить до 12 файлов за раз.', 'Your Puter credits are used up, so this reply came from the server model instead. Your balance resets monthly.': 'Кредиты Puter закончились, поэтому ответ дала серверная модель. Баланс обновляется ежемесячно.',
+    'ZIP support failed to load': 'Не удалось загрузить поддержку ZIP', 'Branched into a new chat. The original is unchanged.': 'Создан новый чат-ветка. Оригинал не изменён.',
+    'Delete every chat on this device? This can’t be undone.': 'Удалить все чаты на этом устройстве? Это нельзя отменить.', 'Leave incognito? This chat will be discarded.': 'Выйти из инкогнито? Этот чат будет удалён.',
+    'Incognito chat: not saved, and gone when you leave or reload.': 'Чат инкогнито: не сохраняется и исчезает при выходе или перезагрузке.', 'Your chats will show up here.': 'Здесь появятся ваши чаты.',
+    'Edit message': 'Изменить сообщение', 'Edit your message': 'Измените своё сообщение', 'Edit this in a bigger window': 'Редактировать в большом окне', 'Open in Canvas': 'Открыть в Canvas', 'Read aloud': 'Прочитать вслух',
+    'Copy reply': 'Копировать ответ', 'Branch in new chat': 'Ветка в новом чате', 'Rewind to here': 'Вернуться сюда', 'Save and resend': 'Сохранить и отправить', 'Save as a file': 'Сохранить как файл',
+    'Run this page in a safe sandbox': 'Запустить эту страницу в безопасной песочнице', 'Preview only': 'Только просмотр', 'View file': 'Открыть файл', 'Stop reply': 'Остановить ответ', 'Lock panel': 'Заблокировать панель',
+    'Bad reply': 'Плохой ответ', 'Good reply': 'Хороший ответ', 'Click to view': 'Нажмите, чтобы открыть', 'Click to dismiss': 'Нажмите, чтобы закрыть', 'Close preview': 'Закрыть просмотр', 'Back to chats': 'Назад к чатам',
+    'Try again': 'Повторить', 'Restore chat': 'Восстановить чат', 'Archive chat': 'В архив', 'Set folder': 'Задать папку', 'Folder name (leave empty to remove from folder)': 'Название папки (оставьте пустым, чтобы убрать из папки)',
+    'Reading…': 'Чтение…', 'just now': 'только что', 'looks like a binary file': 'похоже на двоичный файл', 'no readable text files inside': 'нет читаемых текстовых файлов внутри', 'could not read this image': 'не удалось прочитать изображение',
+    'could not read this video': 'не удалось прочитать видео', 'too large to read as text (limit 400 KB)': 'слишком большой для чтения как текст (лимит 400 КБ)',
+    'Image': 'Изображение', 'Video': 'Видео', 'Files': 'Файлы', 'Download': 'Скачать', 'Pause': 'Пауза', 'Guest': 'Гость', 'Chats': 'Чаты', 'Chat': 'Чат', 'Actions': 'Действия', 'Archived': 'В архиве', 'Overview': 'Обзор', 'Visitors': 'Посетители',
+    'Uptime': 'Время работы', 'Location': 'Местоположение', 'User': 'Пользователь', 'Pasted image': 'Вставленное изображение', 'Cloudflare free allocation': 'Бесплатный лимит Cloudflare', 'Providers cooling down': 'Провайдеры на паузе',
+    'Reset provider cooldowns': 'Сбросить паузы провайдеров', 'No visitors yet.': 'Пока нет посетителей.',
+    'New character': 'Новый персонаж', 'Save character': 'Сохранить персонажа', 'Your characters': 'Ваши персонажи', 'Your persona (sent to the AI in every character chat)': 'Ваша персона (отправляется ИИ в каждом чате с персонажем)',
+    'Name, e.g. Captain Vale': 'Имя, например, капитан Вейл', 'Tagline (one line shown on the card)': 'Подзаголовок (одна строка на карточке)',
+    'Greeting: the first message the character sends. Use *asterisks* for actions.': 'Приветствие: первое сообщение персонажа. Действия пишите в *звёздочках*.',
+    'Definition: personality, how they speak, background, what they know, rules for the roleplay.': 'Описание: характер, манера речи, предыстория, что знает персонаж, правила ролевой игры.',
+    'Example dialogue (optional): a few lines showing the way they talk.': 'Пример диалога (необязательно): несколько реплик, показывающих манеру речи.',
+    'About you, for roleplay (optional). E.g. “I’m Sam, a nervous new recruit who loves maps.”': 'О вас для ролевой игры (необязательно). Например: «Я Сэм, робкий новичок, обожающий карты.»',
+    'Give the character a name and a definition.': 'Укажите имя и описание персонажа.', 'Delete the character “{0}”?': 'Удалить персонажа «{0}»?', 'New chat with {0}.': 'Новый чат с персонажем {0}.',
+    'New chat with the “{0}” Gem.': 'Новый чат с помощником «{0}».', 'Delete the Gem “{0}”?': 'Удалить помощника «{0}»?', 'Rewind to here? {0} later message(s) will be removed.': 'Вернуться сюда? Следующие сообщения ({0}) будут удалены.',
+    'Saved {0}': 'Сохранено: {0}', 'Exported {0} chats.': 'Экспортировано чатов: {0}.', 'Archived chats ({0})': 'Архивные чаты ({0})'
+};
+const UI_SEED = () => [...new Set([...Object.keys(RU_X), ...SUGGESTIONS.flatMap(s => [s.label, s.sub]), ...GEM_STARTERS.map(g => g.name), ...CHAR_STARTERS.map(c => c.tagline), ...MODS.map(m => m[0])])];
+const _tlD = trLoad;
+trLoad = function () { _tlD(); if (langBase() === 'ru') Object.assign(trDict, RU_X); };
+const _alD = applyLang;
+applyLang = function () {
+    _alD();
+    if ((prefs.lang || 'en') === 'en') { paintTitle(); renderList(); return; }
+    UI_SEED().forEach(s => { if (!trDict[s]) trQueue.add(s); });
+    trFlush(); setTimeout(trTitles, 500); paintTitle(); renderList();
+};
+applyLang();
 
 /* ---------- boot ---------- */
 applyTheme();
