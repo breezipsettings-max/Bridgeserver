@@ -521,9 +521,11 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
         <section class="panel" data-panel="ai" hidden>
             <h3>Your AI</h3>
             <div class="row"><div><label class="lbl" for="set-style">Response style</label><small>How the AI writes its replies.</small></div><select id="set-style"><option value="normal">Normal</option><option value="concise">Concise</option><option value="explanatory">Explanatory</option><option value="formal">Formal</option><option value="learning">Learning</option></select></div>
-            <div class="row"><div><label class="lbl" for="set-persona">Personality</label><small>The character the AI writes in (like Grok’s personas). Changes tone only.</small></div><select id="set-persona"><option value="">Default</option><option value="witty">Witty</option><option value="storyteller">Storyteller</option><option value="listener">Supportive listener</option><option value="coach">Motivational coach</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-persona">Personality</label><small>The character the AI writes in (like Grok’s personas). Changes tone only.</small></div><select id="set-persona"><option value="">Default</option><option value="witty">Witty</option><option value="storyteller">Storyteller</option><option value="listener">Supportive listener</option><option value="coach">Motivational coach</option><option value="realtalk">Real talk (honest pushback)</option><option value="tutor">Socratic tutor</option></select></div>
             <label class="row"><div><span class="lbl">Suggested follow-ups</span><small>Show 3 tappable next questions under the latest reply. Uses one extra server request per reply.</small></div><input type="checkbox" class="switch" id="set-follow"></label>
             <div class="row"><div><label class="lbl" for="set-focus">Search focus</label><small>Where the Web button looks: the open web, academic papers (Crossref) or Wikipedia.</small></div><select id="set-focus"><option value="web">Web</option><option value="academic">Academic</option><option value="wiki">Wikipedia</option></select></div>
+            <label class="row"><div><span class="lbl">Memory</span><small>Let the AI remember things you tell it. In a chat say “remember that I …”. Not saved in incognito chats. Stays on this device.</small></div><input type="checkbox" class="switch" id="set-memon"></label>
+            <div class="row stack"><label class="lbl" for="set-memory">Saved memories</label><small>One per line. Edit or delete freely, or say “forget …” in a chat.</small><textarea id="set-memory" rows="4" maxlength="1500" placeholder="e.g. I am vegetarian"></textarea></div>
             <div class="row stack"><label class="lbl" for="set-prompts">Prompt library</label><small>Type / in the message box to pick one. One per line, written as /name = prompt text.</small><textarea id="set-prompts" rows="6" maxlength="4000"></textarea></div>
             <div class="row stack"><label class="lbl" for="set-instr">Instructions</label><small>The AI keeps these in mind in every chat.</small><textarea id="set-instr" maxlength="2000" placeholder="e.g. keep explanations brief and to the point"></textarea></div>
             <div class="row"><div><label class="lbl" for="set-provider">Where replies come from</label><small>Server models need no account. Puter uses your own Puter account.</small></div><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
@@ -1074,6 +1076,7 @@ function renderStaged() {
 let config = null;
 function modelLabel() {
     if ((prefs.provider === 'kilo' || prefs.provider === 'requesty')) return 'Kilo Auto';
+    { const f = config && config.free && config.free.find(x => x.id === prefs.provider); if (f) return f.label; }
     if (prefs.provider === 'cloudflare') return 'Llama on Cloudflare';
     return (PUTER_MODELS.find(m => m[0] === prefs.puterModel) || [0, prefs.puterModel])[1];
 }
@@ -1332,6 +1335,7 @@ function send() {
         return;
     }
     if (!text && !staged.length) return;
+    memoryFromText(text);
 
     let chat = activeChat();
     if (!chat) {
@@ -2066,6 +2070,48 @@ input.addEventListener('keydown', e => {
     else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeSlash(); }
 }, true);
 
+/* ---------- more free AI providers: list the ones the server has keys for ---------- */
+function addFreeOptions(c) {
+    const sel = $('#set-provider'); if (!sel || !c.free) return;
+    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + ' (free quota)'; sel.append(o); } });
+    sel.value = prefs.provider; refreshChip();
+}
+
+/* ---------- Copilot round: Memory, Real talk, Socratic tutor (Learn Live) ---------- */
+PERSONA_TEXT.realtalk = 'Personality: real talk. Be direct and honest instead of just agreeing. If the user\u2019s plan, claim or reasoning has a flaw, say so kindly but clearly, explain why, and offer a better option. Match their tone, stay respectful, and never be harsh for its own sake.';
+PERSONA_TEXT.tutor = 'Personality: Socratic tutor. For learning questions do not just hand over the answer: ask one guiding question at a time, check understanding, give a short hint if they are stuck, then explain. Offer a mini quiz or flashcards when a topic is finished. If they clearly just want the answer, give it briefly and then check they understood.';
+const memList = () => (prefs.memory || '').split('\n').map(s => s.trim()).filter(Boolean);
+function memoryText() {
+    if (prefs.memOn === false) return '';
+    const l = memList();
+    return l.length ? 'Memory (things the user asked you to remember about them; use them only when relevant and do not recite them unprompted):\n' + l.map(x => '- ' + x).join('\n') : '';
+}
+function syncMemBox() { const b = $('#set-memory'); if (b) b.value = prefs.memory || ''; }
+function memoryFromText(text) {
+    if (prefs.memOn === false || !text || /\?\s*$/.test(text)) return;
+    const c = activeChat(); if (c ? c.incognito : incogNext) return;
+    let m = text.match(/^\s*(?:(?:please|pls)\s+)?remember\b\s*(?:that|this)?\s*[:,\-]?\s*([^\n]{3,300})$/i);
+    if (m) {
+        const fact = m[1].trim(), cur = memList();
+        if (cur.some(x => x.toLowerCase() === fact.toLowerCase())) return;
+        const next = cur.concat(fact).join('\n');
+        if (next.length > 1500) { toast('Memory is full. Delete some in Settings > Your AI.', 3000); return; }
+        prefs.memory = next; savePrefs(); syncMemBox(); toast('Saved to memory', 2200);
+        return;
+    }
+    m = text.match(/^\s*(?:please\s+)?forget\b\s+(?:that\s+)?([^\n]{3,200})$/i);
+    if (m) {
+        const k = m[1].trim().toLowerCase(), cur = memList(), keep = cur.filter(x => !x.toLowerCase().includes(k));
+        if (keep.length !== cur.length) { prefs.memory = keep.join('\n'); savePrefs(); syncMemBox(); toast('Removed from memory', 2200); }
+    }
+}
+const _esM = extraSystem;
+extraSystem = function () { return [memoryText(), _esM()].filter(Boolean).join('\n\n'); };
+const _osM = openSettings;
+openSettings = function () { _osM(); syncMemBox(); $('#set-memon').checked = prefs.memOn !== false; };
+$('#set-memon').addEventListener('change', () => { prefs.memOn = $('#set-memon').checked; savePrefs(); });
+$('#set-memory').addEventListener('change', () => { prefs.memory = $('#set-memory').value.split('\n').map(s => s.trim()).filter(Boolean).join('\n'); savePrefs(); });
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
@@ -2075,7 +2121,7 @@ renderList();
 renderThread();
 if (adminToken()) $('#open-admin').hidden = false;
 fetch('/api/register-visitor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
-fetch('/api/config').then(r => r.json()).then(c => { config = c; buildVersion = c.version; refreshNotice(); }).catch(() => {}).finally(() => { bootDone = true; renderList(); });
+fetch('/api/config').then(r => r.json()).then(c => { config = c; addFreeOptions(c); buildVersion = c.version; refreshNotice(); }).catch(() => {}).finally(() => { bootDone = true; renderList(); });
 connectWS();
 })();
 </script>
