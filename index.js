@@ -278,7 +278,7 @@ function parseChat(body) {
     }
     return {
         messages: kept,
-        custom: String(body.system || '').slice(0, 4000).trim(),
+        custom: String(body.system || '').slice(0, 8000).trim(),
         provider: body.provider === 'cloudflare' ? 'cloudflare' : 'KILO'
     };
 }
@@ -323,6 +323,74 @@ app.post('/api/register-visitor', (req, res) => {
 });
 
 // Streaming chat over Server-Sent Events
+// ---------- Web search (Perplexity-style sources; no API key needed) ----------
+const SEARCH_UA = 'Mozilla/5.0 (compatible; ClusterSyncBot/1.0)';
+const searchCache = new Map();
+function stripTags(s) {
+    return String(s || '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+}
+async function searchDDG(q, signal) {
+    const r = await fetch('https://html.duckduckgo.com/html/', {
+        method: 'POST', signal,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': SEARCH_UA },
+        body: 'q=' + encodeURIComponent(q)
+    });
+    if (!r.ok) return [];
+    const html = await r.text(), out = [];
+    const re = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+    let m;
+    while ((m = re.exec(html)) && out.length < 5) {
+        let url = m[1].replace(/&amp;/g, '&');
+        const u = url.match(/[?&]uddg=([^&]+)/);
+        if (u) { try { url = decodeURIComponent(u[1]); } catch (e) { continue; } }
+        if (url.startsWith('//')) url = 'https:' + url;
+        if (!/^https?:\/\//.test(url) || url.includes('duckduckgo.com/y.js')) continue;
+        out.push({ title: stripTags(m[2]).slice(0, 120), url, snippet: stripTags(m[3]).slice(0, 300) });
+    }
+    return out;
+}
+async function searchWiki(q, signal) {
+    const r = await fetch('https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=5&srsearch=' + encodeURIComponent(q), { signal, headers: { 'User-Agent': SEARCH_UA } });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return (j.query?.search || []).map(x => ({
+        title: x.title,
+        url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(x.title.replace(/ /g, '_')),
+        snippet: stripTags(x.snippet).slice(0, 300)
+    }));
+}
+async function searchAcademic(q, signal) {
+    const r = await fetch('https://api.crossref.org/works?rows=5&select=title,URL,author,issued,container-title&query=' + encodeURIComponent(q), { signal, headers: { 'User-Agent': SEARCH_UA } });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return (j.message?.items || []).filter(x => x.title?.[0] && x.URL).map(x => {
+        const who = (x.author || []).slice(0, 3).map(a => a.family).filter(Boolean).join(', ');
+        const yr = x.issued?.['date-parts']?.[0]?.[0] || '';
+        return { title: stripTags(x.title[0]).slice(0, 140), url: x.URL, snippet: [who, yr, x['container-title']?.[0]].filter(Boolean).join(' · ').slice(0, 200) };
+    });
+}
+app.post('/api/search', async (req, res) => {
+    const visitor = touchVisitor(req.ip);
+    if (visitor.timeout) return res.status(403).json({ error: 'The admin has paused your access.' });
+    if (!hit(`search:${req.ip}`, 15, 60000)) return res.status(429).json({ error: 'Too many searches. Wait a minute.' });
+    const q = String(req.body?.q || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const focus = ['web', 'academic', 'wiki'].includes(req.body?.focus) ? req.body.focus : 'web';
+    if (!q) return res.json({ sources: [] });
+    const key = focus + '|' + q.toLowerCase();
+    const hitCache = searchCache.get(key);
+    if (hitCache && hitCache.t > Date.now() - 300000) return res.json({ sources: hitCache.sources });
+    try {
+        const signal = AbortSignal.timeout(8000);
+        let sources = [];
+        if (focus === 'academic') sources = await searchAcademic(q, signal);
+        else if (focus === 'wiki') sources = await searchWiki(q, signal);
+        else { sources = await searchDDG(q, signal).catch(() => []); if (!sources.length) sources = await searchWiki(q, AbortSignal.timeout(8000)).catch(() => []); }
+        if (searchCache.size > 200) searchCache.clear();
+        searchCache.set(key, { t: Date.now(), sources });
+        res.json({ sources });
+    } catch (e) { res.json({ sources: [] }); }
+});
+
 app.post('/api/chat', async (req, res) => {
     const visitor = touchVisitor(req.ip);
     if (visitor.timeout) return res.status(403).json({ error: 'The admin has paused your access.' });
