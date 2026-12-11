@@ -386,6 +386,10 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
 .mod-menu { position: absolute; z-index: 30; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.18); min-width: 170px; }
 .mod-menu button { display: block; width: 100%; text-align: left; padding: 7px 10px; border: 0; background: none; color: var(--ink); border-radius: 8px; font-size: 14px; }
 .mod-menu button:hover { background: var(--raised); }
+.model-chip.on { color: var(--accent); background: var(--raised); font-weight: 600; }
+.followups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.followups button { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 6px 12px; font-size: 13px; color: var(--ink); text-align: left; }
+.followups button:hover { background: var(--raised); border-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -452,6 +456,7 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
                         <button type="button" role="menuitem" id="add-shot">Capture my screen<small>Pick a window or tab to screenshot</small></button>
                         <button type="button" role="menuitem" id="add-text">Paste text as a file<small>Keeps long text out of the message box</small></button>
                     </div></span>
+                    <button class="model-chip" id="think-btn" type="button" aria-pressed="false" title="Think: ask the AI to work through the problem step by step before answering">Think</button>
                     <button class="model-chip" id="model-chip" type="button" title="Change model"></button>
                     <span class="grow"></span>
                     <button class="icon-btn" id="mic" type="button" aria-label="Dictate a message" aria-pressed="false" title="Dictate (speak instead of typing)" data-icon="mic" hidden></button>
@@ -506,6 +511,8 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
         <section class="panel" data-panel="ai" hidden>
             <h3>Your AI</h3>
             <div class="row"><div><label class="lbl" for="set-style">Response style</label><small>How the AI writes its replies.</small></div><select id="set-style"><option value="normal">Normal</option><option value="concise">Concise</option><option value="explanatory">Explanatory</option><option value="formal">Formal</option><option value="learning">Learning</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-persona">Personality</label><small>The character the AI writes in (like Grok’s personas). Changes tone only.</small></div><select id="set-persona"><option value="">Default</option><option value="witty">Witty</option><option value="storyteller">Storyteller</option><option value="listener">Supportive listener</option><option value="coach">Motivational coach</option></select></div>
+            <label class="row"><div><span class="lbl">Suggested follow-ups</span><small>Show 3 tappable next questions under the latest reply. Uses one extra server request per reply.</small></div><input type="checkbox" class="switch" id="set-follow"></label>
             <div class="row stack"><label class="lbl" for="set-instr">Instructions</label><small>The AI keeps these in mind in every chat.</small><textarea id="set-instr" maxlength="2000" placeholder="e.g. keep explanations brief and to the point"></textarea></div>
             <div class="row"><div><label class="lbl" for="set-provider">Where replies come from</label><small>Server models need no account. Puter uses your own Puter account.</small></div><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
             <div class="row"><div><label class="lbl" for="set-model">Puter model</label><small>Only used when Puter is selected. Models marked “images” can read screenshots.</small></div><select id="set-model"></select></div>
@@ -1816,6 +1823,9 @@ const GEM_STARTERS = [
     { id: 'p1', name: 'Writing editor', instr: 'You are a careful writing editor. Improve clarity, grammar and flow. Keep the writer’s voice. Show the edited text first, then a short list of the main changes.' },
     { id: 'p2', name: 'Code reviewer', instr: 'You are a senior code reviewer. Look for bugs, security problems and unclear code. Give the most important issues first, each with a short fix.' },
     { id: 'p3', name: 'Study coach', instr: 'You are a patient study coach. Explain ideas simply, then ask one short question to check understanding. Use small examples.' },
+    { id: 'p5', name: 'Cover letter writer', instr: 'You write tailored cover letters. Ask for the job posting and the person’s background if missing, then write a confident one-page letter with a clear opening, 2 evidence paragraphs and a short close.' },
+    { id: 'p6', name: 'Fitness advisor', instr: 'You are a practical fitness advisor. Ask about goal, experience, time and equipment, then give a simple weekly plan. Remind the user to check with a doctor before big changes or if they have pain or health conditions.' },
+    { id: 'p7', name: 'Legal document reviewer', instr: 'You review contracts and legal text in plain language. Point out unclear terms, unusual clauses and risks, quoting the short phrase involved. You are not a lawyer: say so briefly and suggest a professional for important decisions.' },
     { id: 'p4', name: 'Brainstormer', instr: 'You are a creative brainstorming partner. Give a varied list of ideas, including a few unusual ones, then ask which direction to develop.' }
 ];
 if (!Array.isArray(prefs.gems)) prefs.gems = [];
@@ -1874,6 +1884,67 @@ renderThread = function () {
     const c = activeChat(); input.value = c ? (c.draft || '') : newDraft; autosize();
 };
 input.addEventListener('input', () => { const c = activeChat(); if (c) { if (input.value) c.draft = input.value; else delete c.draft; saveChats(); } else newDraft = input.value; });
+
+/* ---------- Grok round: personalities, Think toggle, suggested follow-ups, project templates (added to Gems) ---------- */
+const PERSONA_TEXT = {
+    witty: 'Personality: witty and dry. Light humour and playful asides are welcome, but stay accurate and helpful, and never joke about sensitive topics.',
+    storyteller: 'Personality: storyteller. Explain things through vivid examples, small scenes and analogies, while staying accurate.',
+    listener: 'Personality: warm, supportive listener. Acknowledge feelings first, ask gentle questions, and avoid lecturing. You are not a therapist; suggest professional help if someone seems in real distress.',
+    coach: 'Personality: upbeat, motivational coach. Be encouraging and practical, and finish with one small concrete next step.'
+};
+const THINK_TEXT = 'Think mode: work through the problem carefully step by step before answering, check any maths or logic, then give a clear final answer.';
+const _esP = extraSystem;
+extraSystem = function () { return [PERSONA_TEXT[prefs.persona] || '', prefs.think ? THINK_TEXT : '', _esP()].filter(Boolean).join('\n\n'); };
+const _osP = openSettings;
+openSettings = function () { _osP(); $('#set-persona').value = prefs.persona || ''; $('#set-follow').checked = !!prefs.follow; };
+$('#set-persona').addEventListener('change', () => { prefs.persona = $('#set-persona').value; savePrefs(); });
+$('#set-follow').addEventListener('change', () => { prefs.follow = $('#set-follow').checked; savePrefs(); if (!prefs.follow) document.querySelectorAll('.followups').forEach(n => n.remove()); });
+const thinkBtn = $('#think-btn');
+const paintThink = () => { thinkBtn.classList.toggle('on', !!prefs.think); thinkBtn.setAttribute('aria-pressed', prefs.think ? 'true' : 'false'); };
+thinkBtn.onclick = () => { prefs.think = !prefs.think; savePrefs(); paintThink(); toast(prefs.think ? 'Think is on: the AI will work step by step. Replies may be slower.' : 'Think is off.', 2200); };
+paintThink();
+
+async function askServer(prompt) {
+    const res = await fetch('/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45000),
+        body: JSON.stringify({ provider: prefs.provider === 'puter' ? 'kilo' : prefs.provider, messages: [{ role: 'user', content: prompt }], system: '' })
+    });
+    if (!res.ok || !res.body) return '';
+    const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', out = '';
+    for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true }); let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+            if (!line.startsWith('data:')) continue;
+            try { const ev = JSON.parse(line.slice(5)); if (ev.delta) out += ev.delta; } catch (e) { /* skip */ }
+        }
+    }
+    return out;
+}
+async function showFollowups(chat) {
+    if (!prefs.follow) return;
+    const a = chat.messages[chat.messages.length - 1], u = [...chat.messages].reverse().find(m => m.role === 'user');
+    if (!a || a.role !== 'assistant' || !a.text || a.error || !u) return;
+    const ask = `Suggest 3 short follow-up messages the user might send next. Each under 60 characters, written as the user would say them. Reply with ONLY a JSON array of 3 strings.\n\nUser: ${(u.text || '').slice(0, 400)}\n\nAssistant: ${a.text.slice(0, 900)}`;
+    try {
+        const raw = await askServer(ask);
+        const arr = JSON.parse((raw.match(/\[[\s\S]*\]/) || [''])[0]);
+        const items = arr.filter(x => typeof x === 'string' && x.trim()).slice(0, 3).map(x => x.trim().slice(0, 80));
+        const node = $(`[data-id="${a.id}"]`);
+        if (!items.length || !node || busy || chat.id !== activeId || chat.messages[chat.messages.length - 1] !== a) return;
+        node.querySelectorAll('.followups').forEach(n => n.remove());
+        const box = el('div', 'followups');
+        items.forEach(t => { const b = el('button', null, t); b.type = 'button'; b.onclick = () => { if (busy) return; input.value = t; autosize(); send(); }; box.append(b); });
+        node.append(box);
+    } catch (e) { /* no suggestions this time */ }
+}
+const _genF = generate;
+generate = async function (chat) {
+    document.querySelectorAll('.followups').forEach(n => n.remove());
+    await _genF(chat);
+    showFollowups(chat);
+};
 
 /* ---------- boot ---------- */
 applyTheme();
