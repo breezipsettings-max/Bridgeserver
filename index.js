@@ -371,6 +371,9 @@ app.get('/api/models', async (req, res) => {
     const cached = modelListCache.get(id);
     if (cached && Date.now() - cached.at < 10 * 60 * 1000) return res.json(cached.data);
     let list = [], current = '';
+    // Favourites: set a variable such as MODELSCOPE_MODELS, GROQ_MODELS or CF_MODELS to a comma list. They show first in the Model row.
+    const pinEnv = id === 'cloudflare' ? 'CF_MODELS' : ((FREE[id] && FREE[id].key) || 'NONE_API_KEY').replace(/_API_KEY$/, '') + '_MODELS';
+    const pinned = String(process.env[pinEnv] || '').split(/[,\n]/).map(x => x.trim()).filter(n => /^[\w.:@\/+-]{1,200}$/.test(n)).slice(0, 30);
     try {
         if (id === 'cloudflare') {
             current = CF_MODEL;
@@ -388,11 +391,12 @@ app.get('/api/models', async (req, res) => {
             for await (const m of page) { list.push(String(m.id || '').replace(/^models\//, '')); if (list.length >= 600) break; }
         } else return res.json({ models: [], current: '' });
     } catch (e) {
-        if (!list.length) return res.json({ models: current ? [current] : [], current, error: 'Could not load the model list.' });
+        if (!list.length) return res.json({ models: [...new Set([...pinned, current].filter(Boolean))], current, pinned, error: 'Could not load the model list.' });
     }
     list = [...new Set(list.filter(n => n && !NOT_CHAT.test(n)))].sort((a, b) => a.localeCompare(b));
     if (current && !list.includes(current)) list.unshift(current);
-    const data = { models: list.slice(0, 400), current };
+    list = [...pinned, ...list.filter(n => !pinned.includes(n))];
+    const data = { models: list.slice(0, 400), current, pinned };
     modelListCache.set(id, { at: Date.now(), data });
     res.json(data);
 });
