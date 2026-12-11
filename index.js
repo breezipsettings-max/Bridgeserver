@@ -171,14 +171,14 @@ async function streamKilo(messages, system, signal, onDelta, onThought) {
     }
 }
 
-async function runCloudflare(messages, system, signal, onDelta, onThought) {
+async function runCloudflare(messages, system, signal, onDelta, onThought, modelOverride = '') {
     const accounts = getAccounts();
     if (!accounts.length) throw new UserError('Cloudflare is not configured on the server.');
     rollNeurons();
     if (neurons.used >= neurons.total) throw new UserError('The daily Cloudflare allocation is used up. It resets in 24 hours.');
 
     const anyImages = messages.some(m => m.images?.length);
-    const model = anyImages ? CF_VISION_MODEL : CF_MODEL;
+    const model = anyImages ? CF_VISION_MODEL : (/^@(cf|hf)\/[\w.\/-]+$/.test(modelOverride) ? modelOverride : CF_MODEL);
     const body = JSON.stringify({ messages: toOpenAI(system, messages, anyImages), max_tokens: MAX_TOKENS, stream: true });
     let lastErr = null;
 
@@ -279,7 +279,8 @@ function parseChat(body) {
     return {
         messages: kept,
         custom: String(body.system || '').slice(0, 8000).trim(),
-        provider: body.provider === 'cloudflare' ? 'cloudflare' : (FREE[body.provider] ? body.provider : 'KILO')
+        provider: body.provider === 'cloudflare' ? 'cloudflare' : (FREE[body.provider] ? body.provider : 'KILO'),
+        model: /^[\w.:@\/+-]{1,200}$/.test(String(body.model || '')) ? String(body.model) : ''
     };
 }
 
@@ -290,6 +291,8 @@ const FREE_DEFS = [
     { id: 'gemini', label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/', key: 'GEMINI_API_KEY', model: 'GEMINI_MODEL', dflt: 'gemini-3.5-flash', vision: true },
     { id: 'openrouter', label: 'OpenRouter (free)', url: 'https://openrouter.ai/api/v1', key: 'OPENROUTER_API_KEY', model: 'OPENROUTER_MODEL', dflt: 'nvidia/nemotron-3-super-120b-a12b:free' },
     { id: 'orca', label: 'OrcaRouter (DeepSeek V4.1 Flash)', url: 'https://api.orcarouter.ai/v1', key: 'ORCAROUTER_API_KEY', model: 'ORCAROUTER_MODEL', dflt: 'deepseek/deepseek-v4.1-flash-free', vision: true },
+    { id: 'bazaarlink', label: 'BazaarLink (free models)', url: 'https://api.bazaarlink.ai/v1', key: 'BAZAARLINK_API_KEY', model: 'BAZAARLINK_MODEL', dflt: 'deepseek/deepseek-flash-free' },
+    { id: 'modelscope', label: 'ModelScope (DeepSeek, Kimi)', url: 'https://api-inference.modelscope.cn/v1', key: 'MODELSCOPE_API_KEY', model: 'MODELSCOPE_MODEL', dflt: 'deepseek-ai/DeepSeek-V4-Pro' },
     { id: 'cerebras', label: 'Cerebras', url: 'https://api.cerebras.ai/v1', key: 'CEREBRAS_API_KEY', model: 'CEREBRAS_MODEL', dflt: '' },
     { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', key: 'NVIDIA_API_KEY', model: 'NVIDIA_MODEL', dflt: '' },
     { id: 'mistral', label: 'Mistral', url: 'https://api.mistral.ai/v1', key: 'MISTRAL_API_KEY', model: 'MISTRAL_MODEL', dflt: 'mistral-small-latest' }
@@ -357,6 +360,42 @@ const server = createServer(app);
 const wss = new WebSocketServer({ server });
 
 app.get('/api/version', (req, res) => res.json({ version: siteVersion }));
+
+// ---------- Model lists, so the site can offer every model a provider has ----------
+const modelListCache = new Map();
+const NOT_CHAT = /embed|whisper|tts|speech|image|flux|diffusion|guard|rerank|moderat|ocr|clip|resnet|bert|stable|melo|aura|nova-3|indictrans|m2m100|dreamshaper|lucid|phoenix/i;
+const CF_FALLBACK = ['@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/qwen/qwen2.5-coder-32b-instruct', '@cf/qwen/qwq-32b', '@cf/mistralai/mistral-small-3.1-24b-instruct', '@cf/google/gemma-4-26b-a4b-it'];
+app.get('/api/models', async (req, res) => {
+    if (!hit(`models:${req.ip}`, 30, 60000)) return res.status(429).json({ error: 'Too many requests.' });
+    const id = String(req.query.provider || '');
+    const cached = modelListCache.get(id);
+    if (cached && Date.now() - cached.at < 10 * 60 * 1000) return res.json(cached.data);
+    let list = [], current = '';
+    try {
+        if (id === 'cloudflare') {
+            current = CF_MODEL;
+            const acc = getAccounts()[0];
+            if (!acc) return res.json({ models: [], current });
+            try {
+                const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/ai/models/search?task=Text%20Generation&per_page=100`, { headers: { Authorization: `Bearer ${acc.token}` }, signal: AbortSignal.timeout(8000) });
+                const d = await r.json();
+                list = (d.result || []).map(m => String(m.name || '')).filter(n => /^@(cf|hf)\//.test(n));
+            } catch { /* use the built-in list */ }
+            if (!list.length) list = CF_FALLBACK;
+        } else if (FREE[id]) {
+            current = FREE[id].modelName;
+            const page = await FREE[id].client.models.list({ signal: AbortSignal.timeout(8000) });
+            for await (const m of page) { list.push(String(m.id || '').replace(/^models\//, '')); if (list.length >= 600) break; }
+        } else return res.json({ models: [], current: '' });
+    } catch (e) {
+        if (!list.length) return res.json({ models: current ? [current] : [], current, error: 'Could not load the model list.' });
+    }
+    list = [...new Set(list.filter(n => n && !NOT_CHAT.test(n)))].sort((a, b) => a.localeCompare(b));
+    if (current && !list.includes(current)) list.unshift(current);
+    const data = { models: list.slice(0, 400), current };
+    modelListCache.set(id, { at: Date.now(), data });
+    res.json(data);
+});
 
 app.get('/api/config', (req, res) => {
     const cf = getAccounts().length > 0;
@@ -452,15 +491,16 @@ app.post('/api/chat', async (req, res) => {
     try { parsed = parseChat(req.body); }
     catch (e) { return res.status(400).json({ error: e.message }); }
 
-    const { messages, custom, provider } = parsed;
+    const { messages, custom, provider, model: modelPick } = parsed;
     const needsVision = !!messages.at(-1).images?.length;
 
     const candidates = [];
     const freeOK = id => FREE[id] && (!needsVision || FREE[id].vision);
+    if (provider === 'cloudflare' && getAccounts().length) candidates.push('cloudflare'); // Cloudflare picked on purpose: it goes first
     if (freeOK(provider)) candidates.push(provider); // the one the visitor picked goes first
     if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL)) candidates.push('kilo');
     for (const id of Object.keys(FREE)) if (!candidates.includes(id) && freeOK(id)) candidates.push(id); // spare free quotas, tried when one runs out
-    if (getAccounts().length) candidates.push('cloudflare');
+    if (getAccounts().length && !candidates.includes('cloudflare')) candidates.push('cloudflare');
     if (!candidates.length) {
         return res.status(503).json({
             error: needsVision
@@ -495,8 +535,8 @@ app.post('/api/chat', async (req, res) => {
             const name = candidates[i];
             try {
                 if (name === 'kilo') await streamKilo(messages, system, ac.signal, onDelta, onThought);
-                else if (FREE[name]) await streamFree(FREE[name], messages, system, ac.signal, onDelta, onThought);
-                else await runCloudflare(messages, system, ac.signal, onDelta, onThought);
+                else if (FREE[name]) await streamFree(name === provider && modelPick ? { ...FREE[name], modelName: modelPick } : FREE[name], messages, system, ac.signal, onDelta, onThought);
+                else await runCloudflare(messages, system, ac.signal, onDelta, onThought, name === provider ? modelPick : '');
                 lastErr = null;
                 break;
             } catch (e) {
