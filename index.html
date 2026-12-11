@@ -2270,9 +2270,18 @@ extraSystem = function () {
 /* Notifications + tab icon blink */
 const ICON_LINK = () => document.querySelector('link[rel="icon"]');
 const BASE_TITLE = document.title;
-function triUri(c) { return "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M6 17 12 6l6 11z' fill='none' stroke='" + c + "' stroke-width='1.4' stroke-linejoin='round'/><g fill='" + c + "'><circle cx='6' cy='17' r='2.6'/><circle cx='12' cy='6' r='2.6'/><circle cx='18' cy='17' r='2.6'/></g></svg>"; }
+const iconCv = document.createElement('canvas'); iconCv.width = iconCv.height = 64;
+function drawIcon(color, angle) { // fills the whole 64px square, so it looks bigger in the tab
+    const g = iconCv.getContext('2d'); g.clearRect(0, 0, 64, 64); g.save(); g.translate(32, 32); g.rotate(angle * Math.PI / 180);
+    const pts = [0, 1, 2].map(k => { const t = -Math.PI / 2 + k * 2 * Math.PI / 3; return [21 * Math.cos(t), 21 * Math.sin(t)]; });
+    g.strokeStyle = g.fillStyle = color; g.lineWidth = 5; g.lineJoin = 'round';
+    g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.stroke();
+    pts.forEach(p => { g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.fill(); });
+    g.restore(); return iconCv.toDataURL('image/png');
+}
+function triUri(c) { return drawIcon(decodeURIComponent(c), 0); }
 const BLINK_COLORS = ['%2322d3ee', '%233b82f6', '%239ca3af']; // cyan, blue, grey
-const ORIGINAL_ICON = ICON_LINK() ? ICON_LINK().getAttribute('href') : '';
+const ORIGINAL_ICON = drawIcon('#14b8a6', 0); setFavicon(ORIGINAL_ICON);
 let blinkTimer = null;
 function setFavicon(href) { const old = ICON_LINK(); if (!old) return; const n = old.cloneNode(); n.setAttribute('href', href); old.replaceWith(n); }
 function startBlink() {
@@ -2288,16 +2297,16 @@ function afterReply() {
     if (!(document.hidden || !document.hasFocus())) return;
     if (prefs.blink !== false) startBlink();
     if (prefs.notif && 'Notification' in window && Notification.permission === 'granted') {
-        try { const n = new Notification('Cluster Sync Engine', { body: T('ready'), tag: 'cse-reply', icon: triUri('%230c7c75') }); n.onclick = () => { window.focus(); n.close(); }; } catch (e) { /* some phones only allow notifications from a service worker */ }
+        try { const n = new Notification('Cluster Sync Engine', { body: T('ready'), tag: 'cse-reply', icon: triUri('%2314b8a6') }); n.onclick = () => { window.focus(); n.close(); }; } catch (e) { /* some phones only allow notifications from a service worker */ }
     }
 }
 const _sbN = setBusy;
 let spinTimer = null;
-function spinUri(a) { return "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g transform='rotate(" + a + " 12 13.3)'><path d='M6 17 12 6l6 11z' fill='none' stroke='%230c7c75' stroke-width='1.4' stroke-linejoin='round'/><g fill='%230c7c75'><circle cx='6' cy='17' r='2.6'/><circle cx='12' cy='6' r='2.6'/><circle cx='18' cy='17' r='2.6'/></g></g></svg>"; }
+function spinUri(a) { return drawIcon('#14b8a6', a); }
 function startSpin() {
     if (spinTimer || blinkTimer || prefs.blink === false || prefs.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let i = 0; // the triangle looks the same every 120 degrees, so 8 steps of 15 degrees loop smoothly
-    spinTimer = setInterval(() => { setFavicon(spinUri((i++ % 8) * 15)); }, 130);
+    let i = 0; // the triangle looks the same every 120 degrees, so 30 steps of 4 degrees loop smoothly
+    spinTimer = setInterval(() => { setFavicon(spinUri((i++ * 4) % 120)); }, 50);
 }
 function stopSpin() { if (!spinTimer) return; clearInterval(spinTimer); spinTimer = null; setFavicon(ORIGINAL_ICON); }
 setBusy = function (b) { const was = busy; _sbN(b); if (b && !was) startSpin(); if (!b) stopSpin(); if (was && !b) afterReply(); };
