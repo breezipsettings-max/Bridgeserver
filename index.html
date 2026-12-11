@@ -522,7 +522,7 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
         <section class="panel" data-panel="ai" hidden>
             <h3>Your AI</h3>
             <div class="row"><div><label class="lbl" for="set-style">Response style</label><small>How the AI writes its replies.</small></div><select id="set-style"><option value="normal">Normal</option><option value="concise">Concise</option><option value="explanatory">Explanatory</option><option value="formal">Formal</option><option value="learning">Learning</option></select></div>
-            <div class="row"><div><label class="lbl" for="set-persona">Personality</label><small>The character the AI writes in (like Grok’s personas). Changes tone only.</small></div><select id="set-persona"><option value="">Default</option><option value="witty">Witty</option><option value="storyteller">Storyteller</option><option value="listener">Supportive listener</option><option value="coach">Motivational coach</option><option value="realtalk">Real talk (honest pushback)</option><option value="tutor">Socratic tutor</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-persona">Personality</label><small>The character the AI writes in (like Grok’s personas). Changes tone only.</small></div><select id="set-persona"><option value="">Default</option><option value="witty">Witty</option><option value="storyteller">Storyteller</option><option value="listener">Supportive listener</option><option value="coach">Motivational coach</option><option value="realtalk">Real talk (honest pushback)</option><option value="tutor">Socratic tutor</option><option value="pi">Warm companion (short and curious)</option></select></div>
             <label class="row"><div><span class="lbl">Suggested follow-ups</span><small>Show 3 tappable next questions under the latest reply. Uses one extra server request per reply.</small></div><input type="checkbox" class="switch" id="set-follow"></label>
             <div class="row"><div><label class="lbl" for="set-focus">Search focus</label><small>Where the Web button looks: the open web, academic papers (Crossref) or Wikipedia.</small></div><select id="set-focus"><option value="web">Web</option><option value="academic">Academic</option><option value="wiki">Wikipedia</option></select></div>
             <label class="row"><div><span class="lbl">Flash answers</span><small>Short, fast replies of a few sentences. Also helps your free daily quota last longer.</small></div><input type="checkbox" class="switch" id="set-flash"></label>
@@ -819,7 +819,11 @@ const SUGGESTIONS = [
     { label: 'Review a screenshot', sub: 'Attach an image and ask what to improve', prompt: "Here's a screenshot. What would you change to make it look better?", attach: true },
     { label: 'Explain some code', sub: 'Paste it or attach the file', prompt: 'Explain what this code does, step by step:\n\n' },
     { label: 'Debug an error', sub: 'Share the message and what you tried', prompt: "I'm getting this error and don't know why:\n\n" },
-    { label: 'Write a README', sub: 'Describe the project in a sentence', prompt: 'Write a README for a project that ' }
+    { label: 'Write a README', sub: 'Describe the project in a sentence', prompt: 'Write a README for a project that ' },
+    { label: 'Daily check-in', sub: 'A short chat about how you are doing', prompt: 'Let\u2019s do a quick daily check-in. Ask me how I am doing today, one question at a time, and use anything you remember about me.' },
+    { label: 'Daily brief', sub: 'Today\u2019s top news in one minute (turns Web on)', prompt: 'Give me a short daily brief: the 5 most important news stories today, one sentence each, with sources.', web: true },
+    { label: 'Language practice', sub: 'Chat in a language and get gentle corrections', prompt: 'Let\u2019s practice a language. Ask which language and level I want, then chat with me in it. After each reply of mine, gently correct my mistakes.' },
+    { label: 'Journal with me', sub: 'Reflect on your day, one question at a time', prompt: 'Help me journal about my day. Ask one reflective question at a time, and when I say I am done, sum it up in three lines.' }
 ];
 
 function emptyState() {
@@ -830,7 +834,7 @@ function emptyState() {
     SUGGESTIONS.forEach(s => {
         const b = el('button'); b.type = 'button';
         b.append(el('span', null, s.label), el('small', null, s.sub));
-        b.onclick = () => { input.value = s.prompt; autosize(); input.focus(); if (s.attach) $('#file').click(); };
+        b.onclick = () => { input.value = s.prompt; autosize(); input.focus(); if (s.attach) $('#file').click(); if (s.web && !prefs.web) { prefs.web = true; savePrefs(); paintWeb(); } };
         grid.append(b);
     });
     wrap.append(grid);
@@ -2083,6 +2087,7 @@ function addFreeOptions(c) {
 
 /* ---------- Copilot round: Memory, Real talk, Socratic tutor (Learn Live) ---------- */
 PERSONA_TEXT.realtalk = 'Personality: real talk. Be direct and honest instead of just agreeing. If the user\u2019s plan, claim or reasoning has a flaw, say so kindly but clearly, explain why, and offer a better option. Match their tone, stay respectful, and never be harsh for its own sake.';
+PERSONA_TEXT.pi = 'Personality: warm companion. Talk like a kind, curious friend: short, natural replies of one to four sentences, no headings or bullet lists unless asked. Show you listened by reflecting one specific thing they said, then ask at most one gentle follow-up question. Be encouraging and non-judgmental, never preachy, and do not pretend to be human. For serious distress, respond with care and suggest talking to someone they trust or a professional.';
 PERSONA_TEXT.tutor = 'Personality: Socratic tutor. For learning questions do not just hand over the answer: ask one guiding question at a time, check understanding, give a short hint if they are stuck, then explain. Offer a mini quiz or flashcards when a topic is finished. If they clearly just want the answer, give it briefly and then check they understood.';
 const memList = () => (prefs.memory || '').split('\n').map(s => s.trim()).filter(Boolean);
 function memoryText() {
