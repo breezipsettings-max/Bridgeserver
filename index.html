@@ -1157,7 +1157,7 @@ function buildWire(chat) {
 async function serverStream(messages, signal, h) {
     const res = await fetch('/api/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-        body: JSON.stringify({ provider: prefs.provider, messages, system: extraSystem() })
+        body: JSON.stringify({ provider: prefs.provider, model: modelFor(prefs.provider), messages, system: extraSystem() })
     });
     if (!res.ok) {
         let msg = `Request failed (${res.status}).`;
@@ -2099,7 +2099,7 @@ input.addEventListener('keydown', e => {
 /* ---------- more free AI providers: list the ones the server has keys for ---------- */
 function addFreeOptions(c) {
     const sel = $('#set-provider'); if (!sel || !c.free) return;
-    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : f.id === 'orca' ? ' (free model)' : ' (free daily quota)'); sel.append(o); } });
+    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : f.id === 'bazaarlink' ? ' (small free quota)' : f.id === 'orca' ? ' (free model)' : ' (free daily quota)'); sel.append(o); } });
     sel.value = prefs.provider; refreshChip();
 }
 
@@ -3109,6 +3109,42 @@ function checkReminders() {
 const _osRem = openSettings;
 openSettings = function () { _osRem(); renderRem(); };
 renderRem(); setInterval(checkReminders, 5000); setTimeout(checkReminders, 1500);
+
+/* ---------- Round 27: pick the exact model for each server provider ---------- */
+const modelFor = p => (prefs.models && prefs.models[p]) || '';
+const modelCache = {};
+$('#set-provider').closest('.row').insertAdjacentHTML('afterend',
+    '<div class="row" id="row-smodel" hidden><div><label class="lbl" for="set-smodel">Model</label><small>Which model this provider uses. "Default" is the one set on the server. The list comes live from the provider.</small></div><select id="set-smodel"><option value="">Default</option></select></div>');
+async function syncModelRow() {
+    const row = $('#row-smodel'), sel = $('#set-smodel'), p = $('#set-provider').value;
+    if (!row) return;
+    const ok = p !== 'kilo' && p !== 'puter' && p !== 'requesty';
+    row.hidden = !ok; if (!ok) return;
+    sel.disabled = true; sel.innerHTML = '<option value="">Loading models...</option>';
+    let d = modelCache[p];
+    if (!d) { try { d = await (await fetch('/api/models?provider=' + encodeURIComponent(p))).json(); if (d && d.models && d.models.length) modelCache[p] = d; } catch (e) { d = null; } }
+    if ($('#set-provider').value !== p) return;
+    const cur = modelFor(p), list = (d && d.models) || [];
+    sel.innerHTML = '';
+    const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); };
+    add('', 'Default' + (d && d.current ? ' (' + d.current + ')' : ''));
+    list.forEach(m => add(m, m));
+    if (cur && !list.includes(cur)) add(cur, cur);
+    sel.value = cur; sel.disabled = false;
+}
+$('#set-smodel').addEventListener('change', () => {
+    const p = $('#set-provider').value, v = $('#set-smodel').value;
+    prefs.models = { ...(prefs.models || {}) };
+    if (v) prefs.models[p] = v; else delete prefs.models[p];
+    savePrefs(); refreshChip();
+    toast(v ? 'Model set: ' + v : 'Using the server default model.', 2500);
+});
+$('#set-provider').addEventListener('change', syncModelRow);
+const _osMdl = openSettings;
+openSettings = function () { _osMdl(); syncModelRow(); };
+const _mlMdl = modelLabel;
+modelLabel = function () { const b = _mlMdl(), m = modelFor(prefs.provider); return m && prefs.provider !== 'puter' ? b.replace(/ \(.*\)$/, '') + ' · ' + m.split('/').pop() : b; };
+refreshChip();
 
 /* ---------- boot ---------- */
 applyTheme();
