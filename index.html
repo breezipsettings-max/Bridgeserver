@@ -2288,7 +2288,7 @@ function startBlink() {
     if (blinkTimer) return;
     if (typeof stopSpin === 'function') stopSpin();
     let i = 0;
-    blinkTimer = setInterval(() => { setFavicon(triUri(BLINK_COLORS[i % 3])); document.title = (i % 2 ? '' : '● ') + BASE_TITLE; i++; }, 600);
+    blinkTimer = setInterval(() => { setFavicon(triUri(BLINK_COLORS[i % 3])); document.title = (i % 2 ? '' : '● ') + BASE_TITLE; i++; }, 800);
 }
 function stopBlink() { if (!blinkTimer) return; clearInterval(blinkTimer); blinkTimer = null; setFavicon(ORIGINAL_ICON); document.title = BASE_TITLE; }
 addEventListener('focus', stopBlink);
@@ -2306,7 +2306,7 @@ function spinUri(a) { return drawIcon('#14b8a6', a); }
 function startSpin() {
     if (spinTimer || blinkTimer || prefs.blink === false || prefs.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let i = 0; // the triangle looks the same every 120 degrees, so 30 steps of 4 degrees loop smoothly
-    spinTimer = setInterval(() => { setFavicon(spinUri((i++ * 12) % 120)); }, 80);
+    spinTimer = setInterval(() => { setFavicon(spinUri((i++ * 18) % 120)); }, 100);
 }
 function stopSpin() { if (!spinTimer) return; clearInterval(spinTimer); spinTimer = null; setFavicon(ORIGINAL_ICON); }
 setBusy = function (b) { const was = busy; _sbN(b); if (b && !was) startSpin(); if (!b) stopSpin(); if (was && !b) afterReply(); };
