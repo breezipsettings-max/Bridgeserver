@@ -394,7 +394,7 @@ const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat ap
 
 /* ---------- state & persistence ---------- */
 const PREF_KEY = 'cse.prefs.v2', CHAT_KEY = 'cse.chats.v2', ACTIVE_KEY = 'cse.active', ADMIN_TOKEN_KEY = 'cse.admin';
-const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'requesty', puterModel: 'gpt-5.6-luna', instructions: '' };
+const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '' };
 
 function loadPrefs() {
     try {
@@ -725,7 +725,7 @@ function renderStaged() {
 /* ---------- model/provider info ---------- */
 let config = null;
 function modelLabel() {
-    if (prefs.provider === 'requesty') return 'Nemotron 3.5';
+    if ((prefs.provider === 'kilo' || prefs.provider === 'requesty')) return 'Nemotron 3.5';
     if (prefs.provider === 'cloudflare') return 'Llama on Cloudflare';
     return (PUTER_MODELS.find(m => m[0] === prefs.puterModel) || [0, prefs.puterModel])[1];
 }
