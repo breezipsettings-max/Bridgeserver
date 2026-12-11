@@ -150,20 +150,30 @@ button { cursor: pointer; }
 .msg.last .regen { display: inline-grid; }
 
 /* Composer */
-.composer-wrap { width: 100%; max-width: 46rem; margin: 0 auto; padding: 0 20px 12px; }
+.composer-wrap { width: 100%; max-width: 52rem; margin: 0 auto; padding: 0 20px 12px; }
 .notice { margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r-md); background: var(--surface); font-size: 13.5px; }
-.composer { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); padding: 10px 10px 8px 14px; }
+.composer { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); padding: 14px 12px 10px 18px; }
 .composer:focus-within { border-color: var(--accent); }
 .staged { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
 .sitem { position: relative; }
-.sitem.img img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-md); border: 1px solid var(--line); display: block; }
-.sitem.file { display: flex; align-items: center; max-width: 220px; padding: 6px 28px 6px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); font-size: 13px; }
+.sitem.img img { width: 84px; height: 84px; object-fit: cover; border-radius: var(--r-md); border: 1px solid var(--line); display: block; }
+.sitem.file { display: flex; align-items: center; gap: 10px; max-width: 260px; padding: 8px 30px 8px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); font-size: 13px; }
+.ftype { flex: none; min-width: 38px; height: 38px; padding: 0 6px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: .03em; }
+.fmeta { display: grid; min-width: 0; line-height: 1.3; }
+.fmeta small { color: var(--muted); font-size: 11.5px; }
+.sitem.loading { opacity: .8; pointer-events: none; }
+.sitem.loading .sx { display: none; }
+.spin { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+.sitem.img.loading { display: grid; place-items: center; width: 84px; height: 84px; border: 1px dashed var(--line); border-radius: var(--r-md); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.thinking .secs { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 6px; }
 .sname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sbadge { position: absolute; left: 3px; bottom: 3px; padding: 0 5px; border-radius: 4px; background: rgba(0,0,0,.65); color: #fff; font-size: 10.5px; }
 .sx { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); padding: 0; }
 .sx svg { width: 12px; height: 12px; }
 .sitem.file .sx { top: 50%; right: 4px; transform: translateY(-50%); border: 0; background: none; }
-textarea { display: block; width: 100%; max-height: 220px; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 4px; line-height: 1.5; }
+textarea { display: block; width: 100%; min-height: 56px; max-height: 40vh; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 4px; line-height: 1.55; font-size: 16px; }
+#input { min-height: 56px; }
 textarea::placeholder { color: var(--muted); }
 .comp-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
 .grow { flex: 1; }
@@ -555,7 +565,7 @@ function attNode(m, a) {
         b.onclick = () => lightbox((blobs.get(m.id + ':' + a.id) || [])[0] || a.thumb);
         return b;
     }
-    const c = el('span', 'chip'); c.append(el('span', null, `${a.name} (${a.size})`));
+    const c = el('span', 'chip'); c.append(el('b', 'ftype', extOf(a.name).slice(0, 5)), el('span', null, ` ${a.name} (${a.size})`));
     return c;
 }
 
@@ -580,7 +590,13 @@ function paintAssistant(wrap, m, streaming) {
     const th = $('.thought', wrap), body = $('.prose', wrap), err = $('.err', wrap), actions = $('.actions', wrap);
     th.hidden = !m.thought;
     if (m.thought) $('.thought-body', th).textContent = m.thought;
-    if (!m.text && streaming) body.innerHTML = '<div class="thinking">' + markSVG() + '<span>Thinking…</span></div>';
+    if (!m.text && streaming) {
+        let t = body.querySelector('.thinking');
+        if (!t) { body.innerHTML = '<div class="thinking">' + markSVG() + '<span>Thinking…</span><span class="secs"></span></div>'; t = body.querySelector('.thinking'); }
+        const secs = t.querySelector('.secs'), t0 = m._t0 || (m._t0 = Date.now());
+        const upd = () => { if (!secs.isConnected) return; const s = Math.round((Date.now() - t0) / 1000); secs.textContent = s >= 3 ? s + 's' + (s >= 15 ? ' · the model is slow, still waiting' : '') : ''; setTimeout(upd, 1000); };
+        if (!secs.dataset.on) { secs.dataset.on = '1'; upd(); }
+    }
     else renderMarkdown(body, m.text, !streaming);
     err.hidden = !m.error;
     err.textContent = m.error || '';
@@ -687,6 +703,19 @@ async function addZip(f) {
     if (!n) throw new Error('no readable text files inside');
 }
 
+const extOf = n => { const m = /\.([a-z0-9]+)$/i.exec(n || ''); return m ? m[1].toUpperCase() : 'FILE'; };
+function typeLabel(s) { return s.kind === 'video' ? 'VIDEO' : s.kind === 'image' ? 'IMG' : extOf(s.name).slice(0, 5); }
+let loadingCount = 0;
+function showLoading(name) {
+    loadingCount++;
+    stagedEl.hidden = false;
+    const n = el('div', 'sitem file loading'); n.dataset.loading = '1';
+    n.append(el('span', 'spin'));
+    const meta = el('span', 'fmeta'); meta.append(el('span', 'sname', name || 'file'), el('small', null, 'Reading…'));
+    n.append(meta); stagedEl.append(n);
+    return () => { loadingCount--; n.remove(); };
+}
+
 async function addFile(f) {
     const name = f.name || 'file';
     if (f.type.startsWith('image/')) { const { full, thumb } = await readImage(f); staged.push({ id: uid(), kind: 'image', name, size: fmt(f.size), thumb, images: [full] }); }
@@ -703,7 +732,10 @@ async function addFile(f) {
 async function addFiles(files) {
     for (const f of files) {
         if (staged.length >= 12) { toast('You can attach up to 12 files at once.'); break; }
-        try { await addFile(f); } catch (e) { toast(`${f.name || 'File'}: ${e.message}`); }
+        const done = showLoading(f.name || 'Pasted image');
+        try { await addFile(f); toast(`Attached ${f.name || 'image'}.`, 1800); }
+        catch (e) { toast(`${f.name || 'File'}: ${e.message}`); }
+        finally { done(); renderStaged(); }
     }
     renderStaged(); refreshNotice();
 }
@@ -713,14 +745,18 @@ function renderStaged() {
     staged.forEach((s, i) => {
         const n = el('div', 'sitem ' + (s.thumb ? 'img' : 'file'));
         if (s.thumb) { const im = el('img'); im.src = s.thumb; im.alt = s.name; n.append(im); }
-        else n.append(el('span', 'sname', s.name));
+        else {
+            n.append(el('span', 'ftype', typeLabel(s)));
+            const meta = el('span', 'fmeta'); meta.append(el('span', 'sname', s.name), el('small', null, s.size || ''));
+            n.append(meta);
+        }
         if (s.kind === 'video') n.append(el('span', 'sbadge', 'Video'));
         const x = el('button', 'sx'); x.type = 'button'; x.setAttribute('aria-label', 'Remove ' + s.name); x.innerHTML = icon('close');
         x.onclick = () => { staged.splice(i, 1); renderStaged(); refreshNotice(); };
         n.append(x);
         stagedEl.append(n);
     });
-    stagedEl.hidden = !staged.length;
+    stagedEl.hidden = !staged.length && !loadingCount;
 }
 
 /* ---------- model/provider info ---------- */
@@ -871,11 +907,20 @@ async function generate(chat) {
     };
     try {
         const wire = buildWire(chat); // skips the empty assistant placeholder
-        if (prefs.provider === 'puter') await puterStream(wire, signal, h);
-        else await serverStream(wire, signal, h);
+        if (prefs.provider === 'puter') {
+            try { await puterStream(wire, signal, h); }
+            catch (e) {
+                const msg = String(e?.error?.message || e?.message || e?.error || e || '');
+                const noCredits = /credit|insufficient|402|upgrade your plan|quota/i.test(msg);
+                if (noCredits && !m.text && !signal.aborted) {
+                    toast('Your Puter credits are used up, so this reply came from the server model instead. Your balance resets monthly.', 8000);
+                    await serverStream(wire, signal, h);
+                } else throw (e instanceof Error ? e : new Error(msg || 'Puter request failed.'));
+            }
+        } else await serverStream(wire, signal, h);
     } catch (e) {
         if (signal.aborted || e.name === 'AbortError') m.stopped = true;
-        else m.error = e.message || 'Something went wrong.';
+        else m.error = e?.message || e?.error?.message || 'Something went wrong.';
     } finally {
         await waitDrain(); // let the typing finish, unless the user pressed stop
         flushPending();
