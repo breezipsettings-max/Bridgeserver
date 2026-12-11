@@ -1810,7 +1810,7 @@ if (SR) {
     micBtn.onclick = () => {
         if (rec) { try { rec.stop(); } catch (e) { /* ignore */ } return; }
         const r = rec = new SR();
-        r.interimResults = true; r.continuous = true; r.lang = navigator.language || 'en-US';
+        r.interimResults = true; r.continuous = true; r.lang = voiceLang();
         base = input.value ? input.value.replace(/\s+$/, '') + ' ' : '';
         r.onresult = e => { let t = ''; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; input.value = base + t.trim(); autosize(); };
         r.onerror = e => {
@@ -2944,6 +2944,108 @@ applyLang = function () {
     trFlush(); setTimeout(trTitles, 500); paintTitle(); renderList();
 };
 applyLang();
+
+/* ---------- Round 25: voice language, hands-free voice chat, backup and restore ---------- */
+const VOICE_MAP = { fil: 'fil-PH', nb: 'nb-NO', bho: 'hi-IN', ha: 'ha-NG', sw: 'sw-KE', am: 'am-ET' };
+function voiceLang() {
+    if (prefs.vlang && prefs.vlang !== 'auto') return prefs.vlang;
+    const l = prefs.lang || 'en';
+    return l === 'en' ? (navigator.language || 'en-US') : (VOICE_MAP[l] || l);
+}
+{
+    const fr = $('#set-flash').closest('.row');
+    fr.insertAdjacentHTML('afterend',
+        '<div class="row"><div><label class="lbl" for="set-vlang">Voice language</label><small>Language you speak when dictating, and the voice that reads replies in hands-free mode. Auto follows your chosen interface language.</small></div><select id="set-vlang"><option value="auto">Auto</option>' +
+        LANGS.map(l => '<option value="' + l.code + '">' + l.native + '</option>').join('') + '</select></div>' +
+        '<label class="row"><div><span class="lbl">Hands-free voice chat</span><small>Adds a headset button by the microphone: you speak, it sends when you pause, reads the reply aloud, then listens again. Your browser turns speech into text; the AI only receives that text.</small></div><input type="checkbox" class="switch" id="set-hf"></label>');
+    const vs = $('#set-vlang'); vs.value = prefs.vlang || 'auto';
+    vs.addEventListener('change', () => { prefs.vlang = vs.value; savePrefs(); toast('Voice language: ' + (vs.value === 'auto' ? 'Auto' : vs.selectedOptions[0].textContent), 2200); });
+}
+const HF = { on: false, rec: null, listening: false };
+const hfBtn = el('button', 'icon-btn'); hfBtn.type = 'button'; hfBtn.id = 'hf-btn'; hfBtn.hidden = true;
+hfBtn.title = 'Hands-free voice chat'; hfBtn.setAttribute('aria-label', 'Hands-free voice chat'); hfBtn.setAttribute('aria-pressed', 'false');
+hfBtn.innerHTML = svgI('<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>');
+micBtn.after(hfBtn);
+{ const st = document.createElement('style'); st.textContent = '#hf-btn.on { color: var(--accent-ink); background: var(--accent); }'; document.head.append(st); }
+function hfSync() { hfBtn.classList.toggle('on', HF.on); hfBtn.setAttribute('aria-pressed', String(HF.on)); }
+function hfListen() {
+    if (!HF.on || busy || HF.listening) return;
+    const r = new SR(); HF.rec = r; HF.listening = true;
+    r.lang = voiceLang(); r.interimResults = true; r.continuous = false;
+    let text = '';
+    r.onresult = e => { text = ''; for (let i = 0; i < e.results.length; i++) text += e.results[i][0].transcript; input.value = text.trim(); autosize(); };
+    r.onerror = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { toast('Microphone access is blocked. Allow it in the browser address bar, then try again.'); hfStop(); }
+        else if (e.error === 'language-not-supported') { toast('This browser cannot understand that voice language. Pick another in Settings > Voice language.'); hfStop(); }
+    };
+    r.onend = () => {
+        HF.listening = false;
+        if (!HF.on) return;
+        if (text.trim()) { input.value = text.trim(); send(); }
+        else setTimeout(hfListen, 400);
+    };
+    try { r.start(); } catch (e) { HF.listening = false; }
+}
+function hfStop() {
+    HF.on = false; hfSync();
+    try { HF.rec && HF.rec.abort(); } catch (e) { /* ignore */ }
+    HF.listening = false; try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+}
+function hfSpeakLast() {
+    if (!HF.on) return;
+    const c = activeChat(), m = c && c.messages[c.messages.length - 1];
+    if (!m || m.role !== 'assistant' || !m.text) { hfListen(); return; }
+    const parts = []; let cur = '';
+    (speakText(m.text).match(/[^.!?]+[.!?]*\s*/g) || []).forEach(p => { if ((cur + p).length > 200 && cur) { parts.push(cur); cur = ''; } cur += p; });
+    if (cur.trim()) parts.push(cur);
+    if (!parts.length) { hfListen(); return; }
+    parts.forEach((p, i) => {
+        const u = new SpeechSynthesisUtterance(p); u.lang = voiceLang();
+        u.onerror = () => { if (i === parts.length - 1) hfListen(); };
+        if (i === parts.length - 1) u.onend = () => setTimeout(hfListen, 300);
+        speechSynthesis.speak(u);
+    });
+}
+hfBtn.onclick = () => {
+    if (HF.on) { hfStop(); toast('Hands-free voice chat off.', 2000); return; }
+    stopDictation(); HF.on = true; hfSync(); toast('Hands-free on. Start talking. Press the headset again to stop.', 3500); hfListen();
+};
+const _sbHF = setBusy;
+setBusy = function (b) { const was = busy; _sbHF(b); if (HF.on && was && !b) setTimeout(hfSpeakLast, 250); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && HF.on) hfStop(); });
+{
+    const sw = $('#set-hf'), show = () => { hfBtn.hidden = !(SR && prefs.hf && 'speechSynthesis' in window); if (hfBtn.hidden && HF.on) hfStop(); };
+    sw.checked = !!prefs.hf; show();
+    sw.addEventListener('change', () => { prefs.hf = sw.checked; savePrefs(); show(); if (sw.checked && !SR) toast('This browser has no speech recognition (try Chrome, Edge or Safari).'); });
+}
+// ---- Backup and restore (chats + all settings, which hold Gems, Characters, memories) ----
+{
+    const row = $('#btn-export-all').closest('.row');
+    row.insertAdjacentHTML('afterend',
+        '<div class="row"><div><span class="lbl">Backup everything</span><small>One file with your chats, Gems, Characters, memories and settings. Pictures and file contents are not included.</small></div><button class="btn" id="btn-backup" type="button">Back up</button></div>' +
+        '<div class="row"><div><span class="lbl">Restore from backup</span><small>Adds the chats from a backup file and replaces your settings with the ones inside it.</small></div><button class="btn" id="btn-restore" type="button">Restore</button><input type="file" id="restore-file" accept="application/json,.json" hidden></div>');
+    $('#btn-backup').onclick = () => {
+        const data = { app: 'cse-backup', version: 1, date: new Date().toISOString(), prefs, chats: chats.filter(c => !c.incognito) };
+        const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+        a.download = 'cluster-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast('Backup saved.');
+    };
+    $('#btn-restore').onclick = () => $('#restore-file').click();
+    $('#restore-file').onchange = async ev => {
+        const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+        let d; try { d = JSON.parse(await f.text()); } catch (e) { toast('That file is not a valid backup.'); return; }
+        if (!d || d.app !== 'cse-backup' || !Array.isArray(d.chats) || typeof d.prefs !== 'object') { toast('That file is not a backup from this site.'); return; }
+        if (!confirm('Restore ' + d.chats.length + ' chats and the settings from this backup? Your current settings will be replaced. Your current chats stay.')) return;
+        const have = new Map(chats.map(c => [c.id, c]));
+        d.chats.forEach(c => { if (c && c.id && Array.isArray(c.messages) && (!have.has(c.id) || (c.updated || 0) > (have.get(c.id).updated || 0))) have.set(c.id, c); });
+        try {
+            localStorage.setItem(CHAT_KEY, JSON.stringify([...have.values()]));
+            localStorage.setItem(PREF_KEY, JSON.stringify({ ...prefs, ...d.prefs }));
+        } catch (e) { toast('Not enough browser storage to restore.'); return; }
+        toast('Restored. Reloading...', 1500); setTimeout(() => location.reload(), 1200);
+    };
+}
 
 /* ---------- boot ---------- */
 applyTheme();
