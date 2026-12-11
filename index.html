@@ -1188,7 +1188,7 @@ async function puterStream(messages, signal, h) {
 
 async function generate(chat) {
     setBusy(true);
-    const m = { id: uid(), role: 'assistant', text: '', thought: '', ts: Date.now() };
+    const m = { id: uid(), role: 'assistant', text: '', thought: '', ts: Date.now(), via: modelLabel() };
     chat.messages.push(m);
     thread.querySelectorAll('.msg.last').forEach(n => n.classList.remove('last'));
     const node = buildMsg(m, true);
@@ -1317,12 +1317,12 @@ function regenerate() {
     while (c.messages.length && c.messages[c.messages.length - 1].role === 'assistant') c.messages.pop();
     if (!c.messages.length) return;
     renderThread();
-    generate(c).then(() => {
+    return generate(c).then(() => {
         const nm = c.messages[c.messages.length - 1];
         if (keep && (!nm || nm.role !== 'assistant')) { c.messages.push(keep); saveChats(); renderThread(); return; } // stopped before any text: bring the old reply back
         if (keep && nm.text && !nm.error) {
-            const vs = keep.versions || [{ text: keep.text, thought: keep.thought || '' }];
-            nm.versions = [...vs, { text: nm.text, thought: nm.thought || '' }]; nm.vi = nm.versions.length - 1;
+            const vs = keep.versions || [{ text: keep.text, thought: keep.thought || '', via: keep.via }];
+            nm.versions = [...vs, { text: nm.text, thought: nm.thought || '', via: nm.via }]; nm.vi = nm.versions.length - 1;
             saveChats(); const n = $(`[data-id="${nm.id}"]`); if (n) paintAssistant(n, nm, false);
         }
     });
@@ -1815,7 +1815,7 @@ function modifyReply(instr) {
 }
 function switchDraft(m, step, node) {
     const n = (m.vi ?? 0) + step; if (!m.versions || n < 0 || n >= m.versions.length) return;
-    m.vi = n; m.text = m.versions[n].text; m.thought = m.versions[n].thought || ''; saveChats(); paintAssistant(node, m, false);
+    m.vi = n; m.text = m.versions[n].text; m.thought = m.versions[n].thought || ''; m.via = m.versions[n].via; saveChats(); paintAssistant(node, m, false);
 }
 const _paG = paintAssistant;
 paintAssistant = function (wrap, m, streaming) {
@@ -1824,7 +1824,7 @@ paintAssistant = function (wrap, m, streaming) {
     const actions = $('.actions', wrap);
     if (m.versions && m.versions.length > 1) {
         const d = el('span', 'drafts'), mkb = (t, l, dis, fn) => { const b = el('button', 'icon-btn', t); b.type = 'button'; b.title = b.ariaLabel = l; b.disabled = dis; b.style.width = '24px'; b.onclick = fn; return b; };
-        d.append(mkb('‹', 'Previous draft', m.vi <= 0, () => switchDraft(m, -1, wrap)), el('span', null, (m.vi + 1) + ' / ' + m.versions.length), mkb('›', 'Next draft', m.vi >= m.versions.length - 1, () => switchDraft(m, 1, wrap)));
+        d.append(mkb('‹', 'Previous draft', m.vi <= 0, () => switchDraft(m, -1, wrap)), el('span', null, (m.vi + 1) + ' / ' + m.versions.length + (m.versions[m.vi].via ? ' · ' + m.versions[m.vi].via : '')), mkb('›', 'Next draft', m.vi >= m.versions.length - 1, () => switchDraft(m, 1, wrap)));
         actions.prepend(d);
     }
     const b = el('button', 'icon-btn regen modbtn'); b.type = 'button'; b.title = b.ariaLabel = 'Modify response';
@@ -2158,6 +2158,36 @@ extraSystem = function () { return [prefs.flash && !prefs.think ? FLASH_TEXT : '
 const _osF = openSettings;
 openSettings = function () { _osF(); $('#set-flash').checked = !!prefs.flash; };
 $('#set-flash').addEventListener('change', () => { prefs.flash = $('#set-flash').checked; savePrefs(); toast(prefs.flash ? 'Flash answers on: short, fast replies.' : 'Flash answers off.', 2200); });
+
+/* ---------- Poe round: regenerate one reply with another model, and compare the drafts ---------- */
+function regenWith(provider, pm) {
+    if (busy) { toast('Wait for the current reply to finish first.', 2500); return; }
+    const sp = prefs.provider, sm = prefs.puterModel;
+    prefs.provider = provider; if (pm) prefs.puterModel = pm; // temporary: not saved, restored right after
+    Promise.resolve(regenerate()).finally(() => { prefs.provider = sp; prefs.puterModel = sm; refreshChip(); });
+}
+const _paP = paintAssistant;
+paintAssistant = function (wrap, m, streaming) {
+    _paP(wrap, m, streaming);
+    if (streaming || !m.text || m.error) return;
+    const actions = $('.actions', wrap); if (!actions || actions.querySelector('.trybtn')) return;
+    const b = el('button', 'icon-btn regen trybtn'); b.type = 'button'; b.title = b.ariaLabel = 'Try another model';
+    b.innerHTML = svgI('<circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/>');
+    b.onclick = ev => {
+        ev.stopPropagation();
+        if (document.querySelector('.mod-menu')) { closeModMenu(); return; }
+        const menu = el('div', 'mod-menu'); menu.setAttribute('role', 'menu');
+        const add = (label, prov, pm) => { const it = el('button', null, label); it.type = 'button'; it.setAttribute('role', 'menuitem'); it.onclick = () => { closeModMenu(); regenWith(prov, pm); }; menu.append(it); };
+        [...$('#set-provider').options].filter(o => o.value !== 'puter').forEach(o => add(o.textContent, o.value));
+        PUTER_MODELS.forEach(([v, l]) => add(l + ' (Puter)', 'puter', v));
+        menu.style.maxHeight = '55vh'; menu.style.overflowY = 'auto';
+        const r = b.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(r.left, innerWidth - 230)) + 'px'; menu.style.top = (r.bottom + 4 + scrollY) + 'px';
+        document.body.append(menu);
+    };
+    const mod = actions.querySelector('.modbtn');
+    actions.insertBefore(b, mod ? mod.nextSibling : null);
+};
 
 /* ---------- boot ---------- */
 applyTheme();
