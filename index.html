@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cluster Sync Engine</title>
-<link rel="icon" type="image/png" href="/assets/favIcon.ico">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M6 17 12 6l6 11z' fill='none' stroke='%230c7c75' stroke-width='1.4' stroke-linejoin='round'/><g fill='%230c7c75'><circle cx='6' cy='17' r='2.6'/><circle cx='12' cy='6' r='2.6'/><circle cx='18' cy='17' r='2.6'/></g></svg>">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -249,6 +249,29 @@ dialog::backdrop { background: rgba(6, 8, 12, .55); }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* file cards, viewer, add menu, logo */
+.mark-img { width: 26px; height: 26px; border-radius: 7px; object-fit: contain; flex: none; display: block; }
+.busy .mark-img, .thinking .mark-img { animation: logo-pulse 1.1s ease-in-out infinite; }
+@keyframes logo-pulse { 50% { transform: scale(.88); opacity: .7; } }
+.fcard { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; width: 160px; min-height: 96px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: left; font-size: 13px; line-height: 1.35; }
+button.fcard { cursor: pointer; }
+button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.fcard .fname { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.fcard .fsub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.fcard .ftag { align-self: flex-start; padding: 1px 8px; border-radius: 6px; background: var(--raised); border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .03em; }
+.sitem.card .sx { top: -7px; right: -7px; }
+.sitem.img img, .thumb { cursor: zoom-in; }
+.viewer { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.6); }
+.viewer-box { display: flex; flex-direction: column; width: min(860px, 100%); max-height: 86vh; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 500; }
+.viewer-head small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.viewer pre { margin: 0; padding: 16px; overflow: auto; font: 13px/1.55 var(--mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.addwrap { position: relative; display: inline-flex; }
+.addmenu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 230px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 8px 28px rgba(0,0,0,.14); }
+.addmenu button { display: block; width: 100%; padding: 9px 12px; border: 0; border-radius: 9px; background: none; text-align: left; font-size: 14px; }
+.addmenu button:hover { background: var(--raised); }
+.addmenu small { display: block; color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -287,7 +310,12 @@ dialog::backdrop { background: rgba(6, 8, 12, .55); }
                 <textarea id="input" rows="1" placeholder="Message, or paste or drop a screenshot" aria-label="Message"></textarea>
                 <div class="comp-row">
                     <input type="file" id="file" multiple hidden accept="image/*,video/*,.zip,.txt,.md,.js,.mjs,.ts,.tsx,.jsx,.json,.html,.css,.py,.java,.c,.cpp,.cs,.go,.rs,.sh,.yml,.yaml,.xml,.csv,.log,.sql">
-                    <button class="icon-btn" id="attach" type="button" aria-label="Attach files or images" data-icon="clip"></button>
+                    <span class="addwrap"><button class="icon-btn" id="attach" type="button" aria-label="Add files or images" aria-haspopup="menu" data-icon="clip"></button>
+                    <div class="addmenu" id="add-menu" role="menu" hidden>
+                        <button type="button" role="menuitem" id="add-files">Upload files or images<small>Code, text, ZIP, screenshots, video</small></button>
+                        <button type="button" role="menuitem" id="add-shot">Capture my screen<small>Pick a window or tab to screenshot</small></button>
+                        <button type="button" role="menuitem" id="add-text">Paste text as a file<small>Keeps long text out of the message box</small></button>
+                    </div></span>
                     <button class="model-chip" id="model-chip" type="button" title="Change model"></button>
                     <span class="grow"></span>
                     <button class="send" id="send" type="button" aria-label="Send message"></button>
@@ -350,6 +378,7 @@ dialog::backdrop { background: rgba(6, 8, 12, .55); }
 </dialog>
 
 <div class="lightbox" id="lightbox" hidden><img alt="Attachment preview"></div>
+<div class="viewer" id="viewer" hidden><div class="viewer-box"><div class="viewer-head"><span><span id="viewer-title"></span><small id="viewer-meta"></small></span><button class="icon-btn" id="viewer-close" type="button" aria-label="Close" data-icon="close"></button></div><pre id="viewer-text"></pre></div></div>
 <div class="drop" id="drop" hidden><div>Drop files to attach them</div></div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
@@ -405,7 +434,13 @@ const PUTER_MODELS = [
     ['deepseek-v4-pro', 'DeepSeek V4 Pro', false],
     ['gpt-6-luna', 'OpenAI GPT-6 Luna', true]
 ];
-const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat app. Be direct and accurate. Use Markdown, and put code in fenced blocks with a language tag. If the user attaches images, analyze them. If you cannot see an attached image, say so instead of guessing.';
+const APP_FACTS = [
+    'About this app: it is called Cluster Sync Engine, a chat website hosted on Render with its code on GitHub (index.html is the whole front end, index.js is a Node/Express server).',
+    'Replies come from Kilo Auto (default, via the server), Cloudflare Workers AI (Llama), or Puter models running in the visitor’s browser on their own Puter account. The server tries Kilo first and falls back to Cloudflare if Kilo is slow.',
+    'The reasoning box only appears when the model itself returns reasoning; Llama has none. Users can attach images, text and code files, ZIPs and video frames.',
+    'If asked who you are, say you are the assistant inside Cluster Sync Engine and name the underlying model only if you actually know it.'
+].join(' ');
+const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat app. Be direct and accurate. Use Markdown, and put code in fenced blocks with a language tag. If the user attaches images, analyze them. If you cannot see an attached image, say so instead of guessing. ' + APP_FACTS;
 
 /* ---------- state & persistence ---------- */
 const PREF_KEY = 'cse.prefs.v2', CHAT_KEY = 'cse.chats.v2', ACTIVE_KEY = 'cse.active', ADMIN_TOKEN_KEY = 'cse.admin';
@@ -560,6 +595,22 @@ function lightbox(src) {
     lb.hidden = false;
 }
 
+const lineCount = t => t ? t.split('\n').length : 0;
+function fileCard(a, clickable) {
+    const c = el(clickable && a.content != null ? 'button' : 'div', 'fcard');
+    if (c.tagName === 'BUTTON') { c.type = 'button'; c.onclick = () => openViewer(a); c.title = 'View file'; }
+    const top = el('div'); top.append(el('div', 'fname', a.name));
+    const n = lineCount(a.content);
+    top.append(el('div', 'fsub', n ? `${n} line${n === 1 ? '' : 's'}` : (a.size || '')));
+    c.append(top, el('span', 'ftag', extOf(a.name).slice(0, 5)));
+    return c;
+}
+function openViewer(a) {
+    $('#viewer-title').textContent = a.name;
+    $('#viewer-meta').textContent = `${lineCount(a.content)} lines`;
+    $('#viewer-text').textContent = a.content || '';
+    $('#viewer').hidden = false;
+}
 function attNode(m, a) {
     if (a.thumb) {
         const b = el('button', 'thumb'); b.type = 'button'; b.setAttribute('aria-label', 'View ' + a.name);
@@ -569,8 +620,7 @@ function attNode(m, a) {
         b.onclick = () => lightbox((blobs.get(m.id + ':' + a.id) || [])[0] || a.thumb);
         return b;
     }
-    const c = el('span', 'chip'); c.append(el('b', 'ftype', extOf(a.name).slice(0, 5)), el('span', null, ` ${a.name} (${a.size})`));
-    return c;
+    return fileCard(a, true);
 }
 
 function buildMsg(m, streaming) {
@@ -748,12 +798,8 @@ function renderStaged() {
     stagedEl.replaceChildren();
     staged.forEach((s, i) => {
         const n = el('div', 'sitem ' + (s.thumb ? 'img' : 'file'));
-        if (s.thumb) { const im = el('img'); im.src = s.thumb; im.alt = s.name; n.append(im); }
-        else {
-            n.append(el('span', 'ftype', typeLabel(s)));
-            const meta = el('span', 'fmeta'); meta.append(el('span', 'sname', s.name), el('small', null, s.size || ''));
-            n.append(meta);
-        }
+        if (s.thumb) { const im = el('img'); im.src = s.thumb; im.alt = s.name; im.title = 'Click to view'; im.onclick = () => lightbox((s.images || [])[0] || s.thumb); n.append(im); }
+        else { const fc = fileCard(s, true); n.classList.replace('file', 'card'); n.append(fc); }
         if (s.kind === 'video') n.append(el('span', 'sbadge', 'Video'));
         const x = el('button', 'sx'); x.type = 'button'; x.setAttribute('aria-label', 'Remove ' + s.name); x.innerHTML = icon('close');
         x.onclick = () => { staged.splice(i, 1); renderStaged(); refreshNotice(); };
@@ -1192,7 +1238,32 @@ $('#btn-clear').onclick = () => {
 $('#open-admin').onclick = openAdmin;
 $('#admin-close').onclick = closeAdmin;
 $('#banner-btn').onclick = () => location.reload();
-$('#attach').onclick = () => $('#file').click();
+const addMenu = $('#add-menu');
+$('#attach').onclick = e => { e.stopPropagation(); addMenu.hidden = !addMenu.hidden; };
+document.addEventListener('click', e => { if (!addMenu.hidden && !addMenu.contains(e.target)) addMenu.hidden = true; });
+$('#add-files').onclick = () => { addMenu.hidden = true; $('#file').click(); };
+if (!navigator.mediaDevices?.getDisplayMedia) $('#add-shot').remove();
+else $('#add-shot').onclick = async () => {
+    addMenu.hidden = true;
+    try {
+        const st = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        const v = document.createElement('video'); v.srcObject = st; v.muted = true; await v.play();
+        await new Promise(r => setTimeout(r, 350));
+        const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+        c.getContext('2d').drawImage(v, 0, 0); st.getTracks().forEach(t => t.stop());
+        const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+        await addFiles([new File([blob], 'screenshot.png', { type: 'image/png' })]);
+    } catch (e) { toast('Screenshot cancelled or not allowed here.'); }
+};
+$('#add-text').onclick = () => {
+    addMenu.hidden = true;
+    const t = input.value.trim();
+    if (!t) { toast('Type or paste the text in the box first, then choose this.'); input.focus(); return; }
+    staged.push({ id: uid(), kind: 'text', name: 'pasted-text.txt', size: fmt(t.length), content: t });
+    input.value = ''; autosize(); renderStaged(); refreshNotice();
+};
+$('#viewer-close').onclick = () => { $('#viewer').hidden = true; };
+$('#viewer').onclick = e => { if (e.target.id === 'viewer') $('#viewer').hidden = true; };
 $('#file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 sendBtn.onclick = send;
 $('#lightbox').onclick = () => { $('#lightbox').hidden = true; };
@@ -1202,7 +1273,7 @@ input.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) send(); }
 });
 window.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('#lightbox').hidden = true; closeAdmin(); appEl.classList.remove('open'); }
+    if (e.key === 'Escape') { $('#lightbox').hidden = true; $('#viewer').hidden = true; addMenu.hidden = true; closeAdmin(); appEl.classList.remove('open'); }
     if (e.key === '/' && !e.target.closest('input, textarea, select, dialog')) { e.preventDefault(); input.focus(); }
 });
 window.addEventListener('paste', e => {
