@@ -6,91 +6,10 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import OpenAI from 'openai';
-import { HttpProxyAgent } from 'http-proxy-agent';
-import { SocksProxyAgent } from 'socks-proxy-agent';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 const DAY = 24 * 60 * 60 * 1000;
-
-let proxyPool = [];
-
-// Automatically fetches the raw text proxy list from ProxyScrape and parses it line-by-line
-async function loadPublicProxies() {
-    try {
-        const res = await fetch('https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text', {
-            signal: AbortSignal.timeout(8000)
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const textData = await res.text();
-
-        proxyPool = textData
-            .split('\n')
-            .map(line => line.trim())
-            .filter(line => line.length > 0 && line.includes('://'))
-            .map(line => {
-                const [protocol] = line.split('://');
-                return {
-                    url: line,
-                    protocol: protocol.toLowerCase()
-                };
-            });
-
-        console.log(`[Proxy Setup] Loaded ${proxyPool.length} active text-formatted proxy routing nodes.`);
-    } catch (err) {
-        console.error("[Proxy Setup] Failed to fetch proxy text list, running raw:", err.message);
-        proxyPool = [];
-    }
-}
-loadPublicProxies();
-setInterval(loadPublicProxies, 15 * 60 * 1000).unref();
-
-function pickProxy(used = new Set()) {
-    const available = proxyPool.filter(p => !used.has(p.url));
-    const list = available.length ? available : proxyPool;
-    if (!list.length) return null;
-    return list[Math.floor(Math.random() * list.length)];
-}
-
-function buildProxyAgent(proxy) {
-    if (!proxy?.url) return undefined;
-    if (proxy.protocol.startsWith('socks')) return new SocksProxyAgent(proxy.url);
-    return new HttpProxyAgent(proxy.url);
-}
-
-// Translation wrapper that automatically picks a random proxy and hops IPs if a 429 occurs
-async function fetchWithProxyHop(url, options = {}, maxHops = 5) {
-    const used = new Set();
-    let lastRes = null;
-    let lastErr = null;
-
-    for (let attempt = 0; attempt <= maxHops; attempt++) {
-        if (options.signal?.aborted) throw options.signal.reason || new Error('Aborted');
-
-        const proxy = attempt < maxHops ? pickProxy(used) : null;
-        if (proxy) used.add(proxy.url);
-        const agent = buildProxyAgent(proxy);
-
-        try {
-            const r = await fetch(url, {
-                ...options,
-                ...(agent ? { agent } : {})
-            });
-            if (r.status === 429 && attempt < maxHops && proxyPool.length > 0) {
-                lastRes = r;
-                continue;
-            }
-            return r;
-        } catch (err) {
-            if (options.signal?.aborted) throw err;
-            lastErr = err;
-            if (!proxy) break;
-        }
-    }
-
-    if (lastRes) return lastRes;
-    throw lastErr || new Error('Proxy hop failed.');
-}
 
 // ---------- Config (all optional except at least one AI provider) ----------
 const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET;
@@ -101,6 +20,8 @@ const KILO_MODEL = process.env.KILO_MODEL || 'kilo-auto/free';
 const KILO_VISION_MODEL = process.env.KILO_VISION_MODEL || '';
 const CF_MODEL = process.env.CF_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/meta/llama-4-scout-17b-16e-instruct';
+// If Kilo sends nothing for this long, give up and use the fallback instead of making the user wait.
+const KILO_FIRST_TOKEN_MS = Number(process.env.KILO_FIRST_TOKEN_MS) || 20000;
 const MAX_TOKENS = Number(process.env.MAX_TOKENS) || 1500;
 const MAX_MSG_CHARS = 120000;
 const HISTORY_BUDGET = 100000;
@@ -221,17 +142,32 @@ function toOpenAI(system, messages, vision) {
 async function streamKilo(messages, system, signal, onDelta, onThought) {
     const anyImages = messages.some(m => m.images?.length);
     const vision = anyImages && !!KILO_VISION_MODEL;
-    const stream = await KILO.chat.completions.create({
-        model: vision ? KILO_VISION_MODEL : KILO_MODEL,
-        messages: toOpenAI(system, messages, vision),
-        max_tokens: MAX_TOKENS,
-        stream: true
-    }, { signal });
-    for await (const chunk of stream) {
-        const d = chunk.choices?.[0]?.delta;
-        if (!d) continue;
-        if (d.reasoning_content) onThought(d.reasoning_content);
-        if (d.content) onDelta(d.content);
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort();
+    signal.addEventListener('abort', onAbort);
+    let timer = setTimeout(() => ctl.abort(), KILO_FIRST_TOKEN_MS);
+    const gotData = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    try {
+        const stream = await KILO.chat.completions.create({
+            model: vision ? KILO_VISION_MODEL : KILO_MODEL,
+            messages: toOpenAI(system, messages, vision),
+            max_tokens: MAX_TOKENS,
+            stream: true
+        }, { signal: ctl.signal });
+        for await (const chunk of stream) {
+            const d = chunk.choices?.[0]?.delta;
+            if (!d) continue;
+            // Gateways name the reasoning field differently; accept both.
+            const thought = d.reasoning_content || d.reasoning;
+            if (thought) { gotData(); onThought(thought); }
+            if (d.content) { gotData(); onDelta(d.content); }
+        }
+    } catch (e) {
+        if (!signal.aborted && ctl.signal.aborted) throw new Error(`no answer within ${KILO_FIRST_TOKEN_MS / 1000}s`);
+        throw e;
+    } finally {
+        gotData();
+        signal.removeEventListener('abort', onAbort);
     }
 }
 
@@ -249,7 +185,7 @@ async function runCloudflare(messages, system, signal) {
     for (const acc of accounts) {
         if ((cooldowns[acc.index] || 0) > Date.now()) continue;
         try {
-            const r = await fetchWithProxyHop(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/ai/run/${model}`, {
+            const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/ai/run/${model}`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${acc.token}`, 'Content-Type': 'application/json' },
                 body,
@@ -385,6 +321,7 @@ app.post('/api/chat', async (req, res) => {
         'X-Accel-Buffering': 'no'
     });
     res.flushHeaders();
+    res.write(': connected\n\n'); // opens the stream right away so nothing buffers it
     const send = obj => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
     const ac = new AbortController();
@@ -410,7 +347,7 @@ app.post('/api/chat', async (req, res) => {
                 lastErr = e;
                 if (ac.signal.aborted || emitted) break;
                 console.warn(`[${name}] failed: ${e.message}`);
-                if (i < candidates.length - 1) send({ notice: `${name} failed (${String(e.message).slice(0, 120)}), so this reply came from the ${candidates[i + 1]} fallback.` });
+                if (i < candidates.length - 1) send({ notice: `${name === 'kilo' ? 'Kilo Auto' : 'Cloudflare'} didn't answer (${String(e.message).slice(0, 100)}), so this reply came from ${candidates[i + 1] === 'cloudflare' ? 'Cloudflare' : 'Kilo Auto'} instead.` });
             }
         }
         if (lastErr && !ac.signal.aborted) throw lastErr;
