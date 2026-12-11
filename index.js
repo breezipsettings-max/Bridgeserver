@@ -278,7 +278,7 @@ function parseChat(body) {
     }
     return {
         messages: kept,
-        custom: String(body.system || '').slice(0, 2000).trim(),
+        custom: String(body.system || '').slice(0, 4000).trim(),
         provider: body.provider === 'cloudflare' ? 'cloudflare' : 'KILO'
     };
 }
