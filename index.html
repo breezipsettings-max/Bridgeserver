@@ -295,10 +295,6 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
 .pmenu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 40; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 8px 28px rgba(0,0,0,.14); }
 .pmenu .foot-btn, .pmenu .pm-note { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 9px; }
 .pm-note { color: var(--muted); font-size: 12.5px; }
-.tabs { display: flex; gap: 4px; padding: 0 16px 8px; overflow-x: auto; border-bottom: 1px solid var(--line); }
-.tab { flex: none; border: 0; background: none; padding: 6px 12px; border-radius: 999px; color: var(--muted); font-size: 13.5px; }
-.tab:hover { color: var(--ink); }
-.tab[aria-selected="true"] { background: var(--raised); color: var(--ink); font-weight: 500; }
 .skel { height: 14px; margin: 12px 0; border-radius: 7px; background: linear-gradient(90deg, var(--raised) 25%, var(--line) 50%, var(--raised) 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
 .skel.s { height: 10px; width: 55%; opacity: .7; }
 @keyframes shimmer { to { background-position: -200% 0; } }
@@ -306,6 +302,43 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
 :root[data-width="wide"] .thread { max-width: 62rem; }
 :root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion="allow"]) * { animation-duration: .01ms !important; transition: none !important; } }
+
+/* round 5: Claude-style settings page */
+#settings { width: min(1080px, calc(100vw - 40px)); height: min(720px, calc(100dvh - 40px)); }
+#settings[open] { display: flex; flex-direction: column; }
+#settings .dlg-head { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.set-wrap { display: flex; flex: 1; min-height: 0; }
+.tabs { display: flex; flex-direction: column; gap: 2px; width: 240px; flex: none; padding: 14px 12px; border-right: 1px solid var(--line); overflow-y: auto; }
+.tab { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: none; color: var(--ink); text-align: left; font-size: 14.5px; }
+.tab svg { color: var(--muted); flex: none; }
+.tab:hover { background: var(--raised); }
+.tab[aria-selected="true"] { background: var(--raised); font-weight: 500; }
+.set-main { flex: 1; min-width: 0; overflow-y: auto; padding: 22px 36px 32px; }
+.set-main h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: 0; }
+.row > div:first-child { min-width: 0; }
+.row .lbl, .row label.lbl { display: block; font-size: 15px; }
+.row small { display: block; margin-top: 3px; color: var(--muted); font-size: 13.5px; line-height: 1.4; }
+.row select, .row input[type=text], .row input:not([type]) { width: 230px; max-width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: var(--raised); outline: 0; font-size: 14.5px; }
+.row select:focus, .row input:focus, .row textarea:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.row.stack { display: block; }
+.row.stack textarea { width: 100%; margin-top: 10px; min-height: 130px; padding: 12px; border: 0; border-radius: 12px; background: var(--raised); outline: 0; resize: vertical; }
+.switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; border-radius: 999px; background: var(--line); cursor: pointer; transition: background .15s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(18px); }
+.avatar.big { width: 52px; height: 52px; font-size: 22px; }
+.pmenu .foot-btn { display: flex; align-items: center; gap: 12px; }
+.pmenu .foot-btn svg { color: var(--muted); }
+@media (max-width: 720px) {
+  #settings { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; }
+  .set-wrap { flex-direction: column; }
+  .tabs { flex-direction: row; width: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; overflow-x: auto; }
+  .tab { width: auto; flex: none; padding: 8px 12px; }
+  .set-main { padding: 14px 18px 28px; }
+  .row { gap: 12px; flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
@@ -325,10 +358,10 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
             <button class="foot-btn" id="open-admin" type="button" hidden>Admin panel</button>
             <div class="pwrap"><div class="pmenu" id="pmenu" hidden>
                     <div class="pm-note" id="pm-name">Guest</div>
-                    <button class="foot-btn" id="open-settings" type="button">Settings</button>
-                    <button class="foot-btn" id="open-keys" type="button">Keyboard shortcuts</button>
-                    <button class="foot-btn" id="open-about" type="button">About this app</button>
-                    <button class="foot-btn" id="open-clearname" type="button">Clear my name</button>
+                    <button class="foot-btn" id="open-settings" data-icon="gear" type="button">Settings</button>
+                    <button class="foot-btn" id="open-keys" data-icon="keyboard" type="button">Keyboard shortcuts</button>
+                    <button class="foot-btn" id="open-about" data-icon="info" type="button">About this app</button>
+                    <button class="foot-btn" id="open-clearname" data-icon="close" type="button">Clear my name</button>
                 </div>
                 <button class="pbtn" id="profile-btn" type="button" aria-haspopup="menu"><span class="avatar" id="avatar">?</span><span><span id="pname">Guest</span><br><small>Saved on this device</small></span></button></div>
             <div class="conn" id="conn"><i></i><span>Connecting…</span></div>
@@ -380,43 +413,54 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
         <h2 id="settings-title">Settings</h2>
         <button class="icon-btn" id="settings-x" type="button" aria-label="Close settings" data-icon="close"></button>
     </div>
-    <div class="tabs" role="tablist" id="tabs">
-        <button class="tab" role="tab" data-tab="profile" type="button">Profile</button>
-        <button class="tab" role="tab" data-tab="look" type="button">Appearance</button>
-        <button class="tab" role="tab" data-tab="ai" type="button">Your AI</button>
-        <button class="tab" role="tab" data-tab="data" type="button">Privacy</button>
-        <button class="tab" role="tab" data-tab="well" type="button">Wellbeing</button>
-    </div>
-    <div class="dlg-body">
+    <div class="set-wrap">
+    <nav class="tabs" role="tablist" id="tabs" aria-label="Settings sections">
+        <button class="tab" role="tab" data-tab="profile" data-icon="user" type="button">Profile</button>
+        <button class="tab" role="tab" data-tab="look" data-icon="palette" type="button">Appearance</button>
+        <button class="tab" role="tab" data-tab="ai" data-icon="spark" type="button">Your AI</button>
+        <button class="tab" role="tab" data-tab="data" data-icon="shield" type="button">Privacy</button>
+        <button class="tab" role="tab" data-tab="well" data-icon="heart" type="button">Wellbeing</button>
+    </nav>
+    <div class="dlg-body set-main">
         <div id="set-skel" hidden><div class="skel" style="width:30%"></div><div class="skel s"></div><div class="skel" style="width:40%"></div><div class="skel s"></div><div class="skel" style="width:35%"></div></div>
         <section class="panel" data-panel="profile" hidden>
-            <div class="field"><label for="set-name">What should we call you?</label><input id="set-name" maxlength="30" placeholder="Your name"><small>Used in the greeting and your profile icon. Stays on this device.</small></div>
-            <label class="toggle"><span>Personalized greetings</span><input type="checkbox" id="set-greet"></label>
+            <h3>Profile</h3>
+            <div class="row"><div><span class="lbl">Profile icon</span><small>Your first initial, shown in the sidebar.</small></div><span class="avatar big" id="set-avatar">?</span></div>
+            <div class="row"><div><label class="lbl" for="set-name">What should we call you?</label><small>Used in the greeting. Stays on this device.</small></div><input id="set-name" type="text" maxlength="30" placeholder="Your name"></div>
+            <label class="row"><div><span class="lbl">Personalized greetings</span><small>Greet you by name on the home screen.</small></div><input type="checkbox" class="switch" id="set-greet"></label>
         </section>
         <section class="panel" data-panel="look" hidden>
-            <div class="field"><label for="set-theme">Theme</label><select id="set-theme"><option value="auto">Match my device</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
-            <div class="field"><label for="set-font">Response font</label><select id="set-font"><option value="serif">Serif</option><option value="sans">Sans</option></select></div>
-            <div class="field"><label for="set-width">Transcript width</label><select id="set-width"><option value="narrow">Narrow</option><option value="wide">Wide</option></select></div>
-            <div class="field"><label for="set-motion">Motion</label><select id="set-motion"><option value="system">Follow my system</option><option value="reduce">Reduce motion</option></select></div>
-            <div class="field"><label for="set-popups">Popups</label><select id="set-popups"><option value="auto">Auto-dismiss</option><option value="stay">Stay until I close them</option></select></div>
-            <label class="toggle"><span>Follow new messages while they stream</span><input type="checkbox" id="set-scroll"></label>
-            <label class="toggle"><span>Show speed and token estimate</span><input type="checkbox" id="set-usage"></label>
+            <h3>Appearance</h3>
+            <div class="row"><div><label class="lbl" for="set-theme">Theme</label></div><select id="set-theme"><option value="auto">Match my device</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-font">Response font</label><small>Serif looks bookish, Sans is cleaner.</small></div><select id="set-font"><option value="sans">Sans</option><option value="serif">Serif</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-width">Transcript width</label></div><select id="set-width"><option value="wide">Wide</option><option value="narrow">Narrow</option></select></div>
+            <h3 style="margin-top:26px">Accessibility</h3>
+            <div class="row"><div><label class="lbl" for="set-motion">Motion</label><small>Reduce motion in the app, or follow your system setting.</small></div><select id="set-motion"><option value="system">System</option><option value="reduce">Reduce</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-popups">Popups</label><small>Keep popups on screen until you close them. Otherwise they go away after a few seconds.</small></div><select id="set-popups"><option value="auto">Auto-dismiss</option><option value="stay">Stay until closed</option></select></div>
+            <label class="row"><div><span class="lbl">Scroll with new messages</span><small>Follow the reply as it streams. Turn off to stay where you are reading.</small></div><input type="checkbox" class="switch" id="set-scroll"></label>
+            <label class="row"><div><span class="lbl">Show speed and token estimate</span><small>Shows ping, time to first word and tokens at the top.</small></div><input type="checkbox" class="switch" id="set-usage"></label>
         </section>
         <section class="panel" data-panel="ai" hidden>
-            <div class="field"><label for="set-provider">Where replies come from</label><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
-            <div class="field"><label for="set-model">Puter model</label><select id="set-model"></select><small>Only used when Puter is selected. Models marked “images” can read screenshots.</small></div>
-            <div class="field"><label for="set-instr">Custom instructions</label><textarea id="set-instr" maxlength="2000" placeholder="For example: answer briefly, and explain code step by step."></textarea></div>
+            <h3>Your AI</h3>
+            <div class="row stack"><label class="lbl" for="set-instr">Instructions</label><small>The AI keeps these in mind in every chat.</small><textarea id="set-instr" maxlength="2000" placeholder="e.g. keep explanations brief and to the point"></textarea></div>
+            <div class="row"><div><label class="lbl" for="set-provider">Where replies come from</label><small>Server models need no account. Puter uses your own Puter account.</small></div><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-model">Puter model</label><small>Only used when Puter is selected. Models marked “images” can read screenshots.</small></div><select id="set-model"></select></div>
         </section>
         <section class="panel" data-panel="data" hidden>
-            <label class="toggle"><span>Save chats on this device</span><input type="checkbox" id="set-persist"></label>
-            <hr class="sep">
-            <div class="btnrow"><button class="btn" id="btn-export" type="button">Export this chat</button><button class="btn" id="btn-export-all" type="button">Export all chats</button><button class="btn danger" id="btn-clear" type="button">Delete all chats</button></div>
+            <h3>Privacy</h3>
+            <label class="row"><div><span class="lbl">Save chats on this device</span><small>Your chats stay in this browser and never leave it unless you export them.</small></div><input type="checkbox" class="switch" id="set-persist"></label>
+            <h3 style="margin-top:26px">Your data</h3>
+            <div class="row"><div><span class="lbl">Export this chat</span><small>Download the open chat as Markdown.</small></div><button class="btn" id="btn-export" type="button">Export</button></div>
+            <div class="row"><div><span class="lbl">Export all chats</span><small>Download every saved chat as one JSON file.</small></div><button class="btn" id="btn-export-all" type="button">Export all</button></div>
+            <div class="row"><div><span class="lbl">Delete all chats</span><small>Removes every chat from this device. This cannot be undone.</small></div><button class="btn danger" id="btn-clear" type="button">Delete…</button></div>
         </section>
         <section class="panel" data-panel="well" hidden>
-            <div class="field"><label for="set-break">Break reminders</label><select id="set-break"><option value="0">Off</option></select><small>Get a nudge to take a break. Counts from when you opened this page.</small></div>
+            <h3>Time and focus</h3>
+            <div class="row"><div><label class="lbl" for="set-break">Break reminders</label><small>Get a nudge to take a break. Counts from when you opened this page.</small></div><select id="set-break"><option value="0">Off</option></select></div>
         </section>
     </div>
-    <div class="dlg-foot"><button class="btn primary" id="settings-done" type="button">Done</button></div>
+    </div>
+    <div class="dlg-foot" hidden><button class="btn primary" id="settings-done" type="button">Done</button></div>
 </dialog>
 
 <div class="lightbox" id="lightbox" hidden><div class="lb-box" role="dialog" aria-label="Image preview"><div class="lb-head"><span id="lb-name"></span><button class="icon-btn" id="lb-close" type="button" aria-label="Close" data-icon="close"></button></div><div class="lb-body"><img alt="Attachment preview"></div></div></div>
@@ -445,6 +489,14 @@ const ago = ts => { const s = Math.round((Date.now() - ts) / 1000); return s < 6
 const FENCE = '```';
 
 const ICONS = {
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    palette: '<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="15.5" cy="10" r="1"/><path d="M12 21c-1.5 0-1.5-2 0-3 1.5-1 3-1 3-2.5S13.5 14 12 14"/>',
+    spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v4M17 18h4"/>',
+    shield: '<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+    heart: '<path d="M12 20s-8-4.8-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.2 12 20 12 20z"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
+    keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     up: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
     down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
@@ -490,7 +542,7 @@ const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat ap
 
 /* ---------- state & persistence ---------- */
 const PREF_KEY = 'cse.prefs.v2', CHAT_KEY = 'cse.chats.v2', ACTIVE_KEY = 'cse.active', ADMIN_TOKEN_KEY = 'cse.admin';
-const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '', name: '', greet: true, font: 'serif', width: 'narrow', motion: 'system', popups: 'auto', brk: 0 };
+const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '', name: '', greet: true, font: 'sans', width: 'wide', motion: 'system', popups: 'auto', brk: 0 };
 
 function loadPrefs() {
     try {
@@ -503,6 +555,7 @@ function loadPrefs() {
 }
 let prefs = loadPrefs();
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } };
+if (!prefs.v5) { prefs.font = 'sans'; prefs.width = 'wide'; prefs.v5 = 1; savePrefs(); }
 
 function loadChats() {
     if (!prefs.persist) return [];
@@ -1327,7 +1380,7 @@ function applyLook() {
 function refreshProfile() {
     const n = (prefs.name || '').trim();
     $('#pname').textContent = n || 'Guest'; $('#pm-name').textContent = n || 'Guest';
-    $('#avatar').textContent = n ? n[0].toUpperCase() : '?';
+    $('#avatar').textContent = $('#set-avatar').textContent = n ? n[0].toUpperCase() : '?';
     $('#open-clearname').hidden = !n;
 }
 let nextBreak = Date.now() + 36e5 * (prefs.brk || 0);
