@@ -508,6 +508,119 @@ app.post('/api/chat', async (req, res) => {
     }
 });
 
+// ---------- OpenAI-compatible API: /v1/models and /v1/chat/completions (for other bots and apps) ----------
+// Switched off until API_KEY is set on Render. Clients send  Authorization: Bearer <API_KEY>.
+// Uses the same provider chain as the site, so the free daily quotas add up here too.
+const API_KEY = process.env.API_KEY || '';
+app.use('/v1', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+});
+const v1Err = (res, status, message, type = 'invalid_request_error') => res.status(status).json({ error: { message, type, code: status } });
+function v1Guard(req, res, next) {
+    if (!hit(`v1:${req.ip}`, 40, 60000)) return v1Err(res, 429, 'Too many requests. Wait a minute and try again.', 'rate_limit_error');
+    if (!API_KEY) return v1Err(res, 503, 'The /v1 API is switched off. Set API_KEY on the server (Render > Environment) to turn it on.', 'server_error');
+    const got = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const h = x => crypto.createHash('sha256').update(x).digest();
+    if (!crypto.timingSafeEqual(h(got), h(API_KEY))) return v1Err(res, 401, 'Incorrect API key.', 'authentication_error');
+    next();
+}
+function v1Ids() {
+    const ids = ['auto'];
+    if (KILO) ids.push('kilo');
+    ids.push(...Object.keys(FREE));
+    if (getAccounts().length) ids.push('cloudflare');
+    return ids;
+}
+app.get('/v1/models', v1Guard, (req, res) => {
+    res.json({ object: 'list', data: v1Ids().map(id => ({ id, object: 'model', created: 0, owned_by: id === 'auto' ? 'bridgeserver' : labelOf(id) })) });
+});
+app.post('/v1/chat/completions', v1Guard, async (req, res) => {
+    const body = req.body || {};
+    if (!Array.isArray(body.messages) || !body.messages.length || body.messages.length > 200) return v1Err(res, 400, '"messages" must be a non-empty array.');
+    const systems = [], msgs = [];
+    for (const m of body.messages) {
+        if (!m) continue;
+        let text = '', images = [];
+        if (typeof m.content === 'string') text = m.content;
+        else if (Array.isArray(m.content)) {
+            for (const p of m.content) {
+                if (p?.type === 'text') text += (text ? '\n' : '') + String(p.text || '');
+                else if (p?.type === 'image_url') { const u = typeof p.image_url === 'string' ? p.image_url : p.image_url?.url; if (typeof u === 'string' && u.startsWith('data:image/') && u.length < 4_000_000 && images.length < 8) images.push(u); }
+            }
+        }
+        text = text.slice(0, MAX_MSG_CHARS);
+        if (m.role === 'system' || m.role === 'developer') systems.push(text);
+        else if (m.role === 'user') msgs.push({ role: 'user', content: text, images });
+        else if (m.role === 'assistant') msgs.push({ role: 'assistant', content: text, images: [] });
+    }
+    let parsed;
+    try { parsed = parseChat({ messages: msgs, system: systems.join('\n\n'), provider: body.model }); }
+    catch (e) { return v1Err(res, 400, e.message); }
+    const { messages, custom, provider } = parsed;
+    const needsVision = !!messages.at(-1).images?.length;
+
+    const candidates = [];
+    const freeOK = id => FREE[id] && (!needsVision || FREE[id].vision);
+    if (provider === 'cloudflare' && getAccounts().length) candidates.push('cloudflare');
+    if (freeOK(provider)) candidates.push(provider);
+    if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL) && !candidates.includes('kilo')) candidates.push('kilo');
+    for (const id of Object.keys(FREE)) if (!candidates.includes(id) && freeOK(id)) candidates.push(id);
+    if (getAccounts().length && !candidates.includes('cloudflare')) candidates.push('cloudflare');
+    if (!candidates.length) return v1Err(res, 503, needsVision ? 'No server provider can read images right now.' : 'No AI provider is configured on the server.', 'server_error');
+
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+    stats.requests++;
+    const system = custom || 'You are a helpful assistant.'; // the client's own system prompt only, not the website persona
+    const id = 'chatcmpl-' + crypto.randomBytes(12).toString('hex'), created = Math.floor(Date.now() / 1000);
+    const wantStream = body.stream === true;
+    let cur = candidates[0], started = false, full = '';
+    const chunk = (delta, finish = null) => res.write('data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', created, model: cur, choices: [{ index: 0, delta, finish_reason: finish }] }) + '\n\n');
+    const startStream = () => {
+        if (started) return; started = true;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+        res.flushHeaders();
+        chunk({ role: 'assistant', content: '' });
+    };
+    const onDelta = t => { full += t; if (wantStream) { startStream(); chunk({ content: t }); } };
+    const noThought = () => {};
+
+    try {
+        let lastErr = null;
+        for (let i = 0; i < candidates.length; i++) {
+            const name = candidates[i]; cur = name;
+            try {
+                if (name === 'kilo') await streamKilo(messages, system, ac.signal, onDelta, noThought);
+                else if (FREE[name]) await streamFree(FREE[name], messages, system, ac.signal, onDelta, noThought);
+                else await runCloudflare(messages, system, ac.signal, onDelta, noThought);
+                lastErr = null; break;
+            } catch (e) {
+                lastErr = e;
+                if (ac.signal.aborted || full) break; // once text went out we cannot switch provider
+                console.warn(`[v1:${name}] failed: ${e.message}`);
+            }
+        }
+        if (lastErr && !ac.signal.aborted) throw lastErr;
+        if (ac.signal.aborted) return;
+        if (!full) throw new Error('The model sent back an empty reply.');
+        if (wantStream) { startStream(); chunk({}, 'stop'); res.write('data: [DONE]\n\n'); res.end(); }
+        else {
+            const pt = Math.round(messages.reduce((n, m) => n + m.content.length, system.length) / 4), ct = Math.round(full.length / 4);
+            res.json({ id, object: 'chat.completion', created, model: cur, choices: [{ index: 0, message: { role: 'assistant', content: full }, finish_reason: 'stop' }], usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct } });
+        }
+    } catch (e) {
+        if (ac.signal.aborted) return;
+        console.error('[v1 error]', e.message);
+        const msg = e instanceof UserError ? e.message : `The AI provider returned an error: ${String(e.message || e).slice(0, 160)}`;
+        if (started) { res.write('data: ' + JSON.stringify({ error: { message: msg, type: 'upstream_error' } }) + '\n\ndata: [DONE]\n\n'); res.end(); }
+        else v1Err(res, e instanceof UserError ? 503 : 502, msg, 'upstream_error');
+    }
+});
+
 // ---------- Admin (token-protected) ----------
 function requireAdmin(req, res, next) {
     const token = (req.headers.authorization || '').replace(/^Bearer /, '');
