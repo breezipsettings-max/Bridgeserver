@@ -286,6 +286,26 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
 .dl-main { color: var(--accent); font-weight: 600; }
 .icon-btn.on { color: var(--accent); }
 
+/* round 6: first-run welcome screen and profile photo */
+.avatar { overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.onb { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: var(--bg); padding: 24px; }
+.onb[hidden] { display: none; }
+.onb-card { width: min(560px, 100%); text-align: center; }
+.onb-logo { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 96px; font-family: var(--serif); font-size: 30px; color: var(--ink); }
+.onb-logo svg { color: var(--accent); width: 30px; height: 30px; }
+.onb h1 { margin: 0 0 8px; font-family: var(--serif); font-size: clamp(28px, 5vw, 36px); font-weight: 500; letter-spacing: -.01em; }
+.onb p { margin: 0 0 24px; color: var(--muted); font-size: 15px; }
+.onb input { width: 100%; box-sizing: border-box; padding: 16px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--ink); font-size: 16px; outline: 0; }
+.onb input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.onb .go { width: 100%; margin-top: 14px; padding: 15px; border: 0; border-radius: 14px; background: var(--ink); color: var(--bg); font-size: 16px; font-weight: 600; cursor: pointer; }
+.onb .go:disabled { opacity: .4; cursor: not-allowed; }
+.onb .skip { margin-top: 14px; border: 0; background: none; color: var(--muted); font-size: 14px; cursor: pointer; }
+.onb .skip:hover { color: var(--ink); text-decoration: underline; }
+.photo-actions { display: flex; align-items: center; gap: 8px; }
+.photo-actions button { border: 1px solid var(--line); border-radius: 10px; background: transparent; padding: 7px 12px; font-size: 13.5px; }
+.photo-actions button:hover { background: var(--raised); }
+
 /* round 4: profile, tabs, skeletons, looks */
 .pbtn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 10px; background: none; text-align: left; font-size: 14px; }
 .pbtn:hover { background: var(--raised); }
@@ -368,6 +388,16 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
         </div>
     </aside>
     <div class="scrim" id="scrim"></div>
+    <div class="onb" id="onb" hidden role="dialog" aria-modal="true" aria-labelledby="onb-title">
+        <div class="onb-card">
+            <div class="onb-logo" id="onb-logo"></div>
+            <h1 id="onb-title">What’s your name?</h1>
+            <p>So we know what to call you.</p>
+            <input id="onb-name" type="text" maxlength="30" autocomplete="given-name" placeholder="Your name" aria-label="Your name">
+            <button class="go" id="onb-go" type="button" disabled>Continue</button>
+            <button class="skip" id="onb-skip" type="button">Skip for now</button>
+        </div>
+    </div>
 
     <main class="main">
         <header class="top">
@@ -425,7 +455,7 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
         <div id="set-skel" hidden><div class="skel" style="width:30%"></div><div class="skel s"></div><div class="skel" style="width:40%"></div><div class="skel s"></div><div class="skel" style="width:35%"></div></div>
         <section class="panel" data-panel="profile" hidden>
             <h3>Profile</h3>
-            <div class="row"><div><span class="lbl">Profile icon</span><small>Your first initial, shown in the sidebar.</small></div><span class="avatar big" id="set-avatar">?</span></div>
+            <div class="row"><div><span class="lbl">Profile photo</span><small>Shown in the sidebar and menus. Stays on this device.</small></div><div class="photo-actions"><span class="avatar big" id="set-avatar">?</span><button type="button" id="photo-up">Upload</button><button type="button" id="photo-rm" hidden>Remove</button><input type="file" id="photo-file" accept="image/*" hidden></div></div>
             <div class="row"><div><label class="lbl" for="set-name">What should we call you?</label><small>Used in the greeting. Stays on this device.</small></div><input id="set-name" type="text" maxlength="30" placeholder="Your name"></div>
             <label class="row"><div><span class="lbl">Personalized greetings</span><small>Greet you by name on the home screen.</small></div><input type="checkbox" class="switch" id="set-greet"></label>
         </section>
@@ -1380,7 +1410,12 @@ function applyLook() {
 function refreshProfile() {
     const n = (prefs.name || '').trim();
     $('#pname').textContent = n || 'Guest'; $('#pm-name').textContent = n || 'Guest';
-    $('#avatar').textContent = $('#set-avatar').textContent = n ? n[0].toUpperCase() : '?';
+    [$('#avatar'), $('#set-avatar')].forEach(a => {
+        a.textContent = '';
+        if (prefs.photo) { const i = el('img'); i.src = prefs.photo; i.alt = ''; a.append(i); }
+        else a.textContent = n ? n[0].toUpperCase() : '?';
+    });
+    $('#photo-rm').hidden = !prefs.photo;
     $('#open-clearname').hidden = !n;
 }
 let nextBreak = Date.now() + 36e5 * (prefs.brk || 0);
@@ -1416,6 +1451,32 @@ readSettings = function () {
     if (!activeChat()?.messages.length) renderThread();
 };
 ['set-name', 'set-greet', 'set-font', 'set-width', 'set-motion', 'set-popups', 'set-break'].forEach(id => $('#' + id).addEventListener(id === 'set-name' ? 'input' : 'change', () => readSettings()));
+/* ---------- round 6: profile photo and welcome screen ---------- */
+$('#photo-up').onclick = () => $('#photo-file').click();
+$('#photo-rm').onclick = () => { delete prefs.photo; savePrefs(); refreshProfile(); };
+$('#photo-file').onchange = e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f || !f.type.startsWith('image/')) return;
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {
+        const s = 160, c = el('canvas'); c.width = c.height = s;
+        const side = Math.min(img.width, img.height);
+        c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, s, s);
+        URL.revokeObjectURL(url);
+        prefs.photo = c.toDataURL('image/jpeg', 0.85); savePrefs(); refreshProfile(); toast('Profile photo updated.');
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast('Could not read that image.'); };
+    img.src = url;
+};
+const onb = $('#onb'), onbName = $('#onb-name'), onbGo = $('#onb-go');
+function closeOnboarding() { onb.hidden = true; prefs.onb = 1; savePrefs(); refreshProfile(); renderThread(); if (!matchMedia('(pointer: coarse)').matches) input.focus(); }
+onbName.oninput = () => { onbGo.disabled = !onbName.value.trim(); };
+onbGo.onclick = () => { const n = onbName.value.trim(); if (!n) return; prefs.name = n; closeOnboarding(); };
+onbName.onkeydown = e => { if (e.key === 'Enter') onbGo.click(); };
+$('#onb-skip').onclick = closeOnboarding;
+$('#onb-logo').innerHTML = markSVG() + '<span>Cluster Sync</span>';
+if (!prefs.name && !prefs.onb) { onb.hidden = false; setTimeout(() => onbName.focus(), 50); }
+
 const pmenu = $('#pmenu');
 $('#profile-btn').onclick = e => { e.stopPropagation(); pmenu.hidden = !pmenu.hidden; };
 document.addEventListener('click', e => { if (!pmenu.hidden && !pmenu.contains(e.target)) pmenu.hidden = true; });
@@ -1510,6 +1571,7 @@ window.addEventListener('beforeunload', () => { if (busy) abortCtl?.abort(); });
 
 /* ---------- boot ---------- */
 applyTheme();
+refreshProfile();
 setBusy(false);
 refreshChip();
 renderList();
