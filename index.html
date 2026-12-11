@@ -1251,7 +1251,14 @@ async function generate(chat) {
                     await serverStream(wire, signal, h);
                 } else throw (e instanceof Error ? e : new Error(msg || 'Puter request failed.'));
             }
-        } else await serverStream(wire, signal, h);
+        } else {
+            await serverStream(wire, signal, h);
+            if (!m.text && !pending && m.thought && !signal.aborted) { // the model spent its whole budget on reasoning
+                toast('The model used its whole budget on reasoning. Retrying with a short-thinking hint…', 5000);
+                m.thought = ''; shortThink = true;
+                try { await serverStream(wire, signal, h); } finally { shortThink = false; }
+            }
+        }
     } catch (e) {
         if (signal.aborted || e.name === 'AbortError') m.stopped = true;
         else m.error = e?.message || e?.error?.message || 'Something went wrong.';
@@ -1262,7 +1269,7 @@ async function generate(chat) {
         abortCtl = null;
         setBusy(false);
     }
-    if (!m.error && !m.stopped && !m.text) m.error = 'The model sent back an empty reply. Try again.';
+    if (!m.error && !m.stopped && !m.text) m.error = m.thought ? 'The model spent its whole budget on reasoning and wrote no answer. Try again, or turn Think off, or pick another model in Settings.' : 'The model sent back an empty reply. Try again.';
     if (m.stopped && !m.text) { chat.messages.pop(); node.remove(); }
     else { paintAssistant(node, m, false); sessionTokens += Math.round(m.text.length / 4); }
     chat.updated = Date.now();
@@ -2243,31 +2250,20 @@ const I18N = {
     ru: ['Новый чат', 'Поиск чатов', 'Напишите сообщение или вставьте скриншот', 'Настройки', 'Ещё не спите', 'Доброе утро', 'Добрый день', 'Добрый вечер', 'Над чем работаем?', 'Профиль', 'Внешний вид', 'Ваш ИИ', 'Конфиденциальность', 'Уведомления', 'Благополучие', 'Ответ готов.']
 };
 function langBase() { return (prefs.lang || 'en').split('-')[0]; }
-function T(k) { const row = I18N[langBase()] || I18N.en, i = I18N_KEYS.indexOf(k); return row[i] || I18N.en[i]; }
+function T(k) { const i = I18N_KEYS.indexOf(k), row = I18N[langBase()]; return row ? (row[i] || I18N.en[i]) : (trDict[I18N.en[i]] || I18N.en[i]); }
 function setLabel(node, text) {
     if (!node) return;
     const tn = [...node.childNodes].filter(n => n.nodeType === 3 && n.nodeValue.trim()).pop();
     if (tn) tn.nodeValue = text; else node.append(document.createTextNode(text));
 }
-function applyLang() {
-    document.documentElement.lang = prefs.lang || 'en';
-    setLabel($('#new-chat'), T('new'));
-    setLabel($('#open-settings'), T('set'));
-    $('#search').placeholder = T('search'); $('#search').setAttribute('aria-label', T('search'));
-    input.placeholder = T('msg');
-    ['profile', 'look', 'ai', 'data', 'notif', 'well'].forEach(k => setLabel($(`#tabs [data-tab="${k === 'profile' ? 'profile' : k}"]`), T(k)));
-}
 const LANG_SEL = $('#set-lang');
 LANGS.forEach(l => LANG_SEL.append(Object.assign(el('option', null, l.native === l.en ? l.en : `${l.native} (${l.en})`), { value: l.code })));
-LANG_SEL.addEventListener('change', () => {
-    prefs.lang = LANG_SEL.value; savePrefs(); applyLang(); renderThread();
-    toast(I18N[langBase()] ? 'Language changed. The AI will reply in ' + LANGS.find(l => l.code === prefs.lang).en + '.' : 'The AI will reply in ' + LANGS.find(l => l.code === prefs.lang).en + '. The menus for this language are still English.', 4000);
-});
+LANG_SEL.addEventListener('change', () => { prefs.lang = LANG_SEL.value; savePrefs(); applyLang(); renderThread(); });
 // the AI answers in the chosen language (any language in the list, even where the menus are not translated yet)
 const _esL = extraSystem;
 extraSystem = function () {
     const l = LANGS.find(x => x.code === prefs.lang);
-    return [l && l.code !== 'en' ? `Reply in ${l.en} unless the user clearly writes in or asks for another language. Keep code, file names and commands unchanged.` : '', _esL()].filter(Boolean).join('\n\n');
+    return [l && l.code !== 'en' ? `Always write your replies in ${l.en}, even when the user writes in another language, unless the user explicitly asks for a different language. Keep code, file names and commands unchanged.` : '', _esL()].filter(Boolean).join('\n\n');
 };
 
 /* Notifications + tab icon blink */
@@ -2391,7 +2387,6 @@ addFile = async function (f) {
     }
     return _afR(f);
 };
-applyLang();
 
 /* ---------- Round 20: Share link (read-only, kept inside the link), notifications through a service worker, installable app ---------- */
 let swReg = null;
@@ -2467,6 +2462,180 @@ addEventListener('appinstalled', () => { installEv = null; $('#row-install').hid
         installEv.prompt(); await installEv.userChoice; installEv = null;
     };
 }
+
+/* ---------- Round 21: whole-interface translation (AI-assisted, cached), reasoning-budget retry, Activity panel ---------- */
+let shortThink = false;
+const _esR = extraSystem;
+extraSystem = function () { return [shortThink ? 'Think very briefly (a few sentences at most), then ALWAYS write the final answer.' : '', _esR()].filter(Boolean).join('\n\n'); };
+
+const TR_SKIP = '.prose,.utext,.thought-body,pre,code,script,style,#chat-list,#chat-title,#set-lang,.err,svg,textarea,#cv-text,#shared-view .thread';
+const TR_ATTRS = ['placeholder', 'title', 'aria-label'];
+const trKeep = /^[\W\d_]*$|[\/_\\]|\.\w{1,5}$|^[A-Z0-9 ]{1,6}$|\d|@/; // symbols, file names, badges, anything with digits stays as it is
+const trOk = s => s.length > 1 && s.length < 300 && /[A-Za-z]/.test(s) && !trKeep.test(s);
+const trOrig = new WeakMap(), trTouched = new Set(), trQueue = new Set(), trFailed = new Set(), trPending = new Set();
+let trDict = {}, trTimer = 0, trRunning = false, trGen = 0, trRaf = 0, trCtl = null;
+
+function trCollect(root) {
+    const out = [];
+    const text = n => {
+        const p = n.parentElement; if (!p || p.closest(TR_SKIP)) return;
+        let en = n.nodeValue.trim(); const o = trOrig.get(n);
+        if (o !== undefined && trDict[o] === en) en = o;
+        if (trOk(en)) out.push([n, 't', en]);
+    };
+    if (root.nodeType === 3) { text(root); return out; }
+    if (root.nodeType !== 1) return out;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) text(n);
+    [root, ...root.querySelectorAll('[placeholder],[title],[aria-label]')].forEach(e => {
+        if (e.closest('.prose,.utext,.thought-body,#chat-list,#set-lang')) return;
+        const o = trOrig.get(e) || {};
+        TR_ATTRS.forEach(a => {
+            const cur = (e.getAttribute(a) || '').trim(); if (!cur) return;
+            const en = o[a] !== undefined && trDict[o[a]] === cur ? o[a] : cur;
+            if (trOk(en)) out.push([e, a, en]);
+        });
+    });
+    return out;
+}
+function trApply(list) {
+    if ((prefs.lang || 'en') === 'en') return;
+    for (const [t, kind, en] of list) {
+        const tr = trDict[en]; if (!tr) continue;
+        if (kind === 't') { const cur = t.nodeValue; trOrig.set(t, en); t.nodeValue = /^\s*/.exec(cur)[0] + tr + /\s*$/.exec(cur)[0]; }
+        else { const o = trOrig.get(t) || {}; o[kind] = en; trOrig.set(t, o); t.setAttribute(kind, tr); }
+        trTouched.add(t);
+    }
+}
+function trRestore() {
+    for (const t of trTouched) {
+        if (!t.isConnected) continue;
+        const o = trOrig.get(t); if (o === undefined) continue;
+        if (t.nodeType === 3) t.nodeValue = /^\s*/.exec(t.nodeValue)[0] + o + /\s*$/.exec(t.nodeValue)[0];
+        else for (const a in o) t.setAttribute(a, o[a]);
+    }
+    trTouched.clear();
+}
+function trLoad() {
+    trDict = {}; const l = prefs.lang || 'en'; if (l === 'en') return;
+    try { Object.assign(trDict, JSON.parse(localStorage.getItem('cse.tr.' + l) || '{}')); } catch (e) { /* nothing cached yet */ }
+    const row = I18N[langBase()]; if (row) I18N.en.forEach((s, i) => { trDict[s] = row[i]; });
+}
+const trSave = l => { try { localStorage.setItem('cse.tr.' + l, JSON.stringify(trDict)); } catch (e) { /* storage full */ } };
+async function askServer(prompt, ms, extra) {
+    const sig = AbortSignal.any ? AbortSignal.any([extra, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: sig, body: JSON.stringify({ provider: prefs.provider === 'puter' ? 'kilo' : prefs.provider, messages: [{ role: 'user', content: prompt }], system: '' }) });
+    if (!res.ok || !res.body) throw new Error('server ' + res.status);
+    const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', out = '';
+    for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+            if (!line.startsWith('data:')) continue;
+            try { const ev = JSON.parse(line.slice(5)); if (ev.delta) out += ev.delta; } catch (e) { /* skip */ }
+        }
+    }
+    return out;
+}
+async function trAsk(strings, langName, ctl) {
+    const out = await askServer(`Translate these user-interface strings from English to ${langName}. Reply immediately with ONLY a JSON array of exactly ${strings.length} strings in the same order, no commentary. Keep product names (Cluster Sync Engine, Kilo, Puter, Cloudflare, Groq, Gemini, OpenRouter, Llama, Claude, GPT, DeepSeek, Grok), keyboard keys, emoji and symbols exactly as they are. Use short, natural app wording.\n\n${JSON.stringify(strings)}`, 150000, ctl.signal);
+    const a = out.indexOf('['), b = out.lastIndexOf(']');
+    const arr = JSON.parse(out.slice(a, b + 1));
+    if (!Array.isArray(arr) || arr.length !== strings.length || arr.some(x => typeof x !== 'string' || !x.trim())) throw new Error('bad translation reply');
+    return arr.map(x => x.trim());
+}
+async function trFlush() {
+    if (trRunning || !trQueue.size) return;
+    trRunning = true; const gen = trGen, ctl = trCtl, lang = prefs.lang, L = LANGS.find(x => x.code === lang); let shown = false, failed = false;
+    try {
+        while (trQueue.size && gen === trGen && L) {
+            const chunks = []; let cur = [], len = 0;
+            for (const s of [...trQueue].slice(0, 90)) { if (cur.length && (len + s.length > 2400 || cur.length >= 30)) { chunks.push(cur); cur = []; len = 0; } cur.push(s); len += s.length; }
+            if (cur.length) chunks.push(cur);
+            if (!shown && trQueue.size > 10) { toast('Translating the interface to ' + L.en + '…', 5000); shown = true; }
+            await Promise.all(chunks.slice(0, 2).map(async c => {
+                try { const arr = await trAsk(c, L.en, ctl); if (gen === trGen) c.forEach((s, i) => { trDict[s] = arr[i]; }); }
+                catch (e) { if (gen === trGen) { failed = true; c.forEach(s => trFailed.add(s)); } }
+                c.forEach(s => trQueue.delete(s));
+            }));
+            if (gen === trGen) { trSave(lang); trApply(trCollect(document.body)); }
+        }
+    } finally { trRunning = false; }
+    if (gen !== trGen) { trFlush(); return; }
+    if (shown) toast(failed ? 'Some of the interface could not be translated. Choose the language again to retry.' : 'Interface translated.', 4500);
+    if (!activeChat()?.messages.length) renderThread();
+}
+function applyLang() {
+    trGen++; if (trCtl) trCtl.abort(); trCtl = new AbortController();
+    trRestore(); trQueue.clear(); trFailed.clear(); trLoad();
+    document.documentElement.lang = prefs.lang || 'en';
+    if ((prefs.lang || 'en') === 'en') return;
+    const list = trCollect(document.body); trApply(list);
+    list.forEach(([, , en]) => { if (!trDict[en]) trQueue.add(en); });
+    I18N.en.forEach(s => { if (!trDict[s] && trOk(s)) trQueue.add(s); });
+    trFlush();
+}
+function trPass() {
+    trRaf = 0; const list = [];
+    trPending.forEach(n => { if (n.isConnected) list.push(...trCollect(n)); }); trPending.clear();
+    trApply(list); let add = 0;
+    list.forEach(([, , en]) => { if (!trDict[en] && !trFailed.has(en) && !trQueue.has(en) && trQueue.size < 200) { trQueue.add(en); add++; } });
+    if (add) { clearTimeout(trTimer); trTimer = setTimeout(trFlush, 1500); }
+}
+new MutationObserver(ms => {
+    if ((prefs.lang || 'en') === 'en') return;
+    for (const m of ms) m.addedNodes.forEach(n => trPending.add(n));
+    if (!trRaf) trRaf = requestAnimationFrame(trPass);
+}).observe(document.body, { childList: true, subtree: true });
+
+/* Activity panel: what the AI is doing right now (only real events, nothing invented) */
+{
+    const st = document.createElement('style');
+    st.textContent = '#activity{position:fixed;top:0;right:0;bottom:0;width:min(340px,100vw);z-index:60;background:var(--bg);color:var(--ink);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.12);display:flex;flex-direction:column}#activity[hidden]{display:none}.act-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}.act-body{overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px;font-size:13.5px}.act-step{display:grid;grid-template-columns:14px 1fr;gap:8px}.act-dot{width:9px;height:9px;border-radius:50%;margin-top:5px;background:var(--line)}.act-step.done .act-dot{background:var(--accent)}.act-step.run .act-dot{background:var(--accent);animation:actp 1s infinite}.act-step.err .act-dot{background:#c0392b}@keyframes actp{50%{opacity:.25}}.act-step small{display:block;color:var(--muted)}.act-think{max-height:240px;overflow:auto;white-space:pre-wrap;margin-top:6px;padding:8px 10px;border-left:2px solid var(--line);color:var(--muted);font-size:12.5px}';
+    document.head.append(st);
+}
+const act = document.createElement('aside'); act.id = 'activity'; act.hidden = true;
+act.innerHTML = '<div class="act-head"><b>Activity</b><button class="icon-btn" id="act-x" type="button" aria-label="Close"></button></div><div class="act-body" id="act-body"></div>';
+document.body.append(act); $('#act-x').innerHTML = icon('close');
+const actBtn = el('button', 'icon-btn'); actBtn.id = 'act-btn'; actBtn.type = 'button'; actBtn.title = 'See what the AI is doing'; actBtn.setAttribute('aria-label', 'Activity');
+actBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>';
+$('#share-btn').before(actBtn);
+let actRun = null, actSig = '';
+function renderAct(force) {
+    if (act.hidden) return;
+    const c = activeChat(), msgs = c ? c.messages : [], m = msgs[msgs.length - 1], u = [...msgs].reverse().find(x => x.role === 'user');
+    const steps = [], secs = actRun ? Math.round(((actRun.end || Date.now()) - actRun.t0) / 1000) : 0;
+    if (!u) steps.push({ s: 'run', t: 'Nothing running yet', d: 'Send a message and the steps appear here.' });
+    else {
+        steps.push({ s: 'done', t: 'Message sent', d: u.attachments?.length ? 'Attached: ' + u.attachments.map(x => x.name).join(', ') : '' });
+        const a = m && m.role === 'assistant' ? m : null;
+        if (busy && !a && prefs.web) steps.push({ s: 'run', t: 'Searching the web', d: '' });
+        if (a?.sources?.length) steps.push({ s: 'done', t: 'Searched the web', d: a.sources.length + ' sources' });
+        if (a) {
+            if (busy && !a.thought && !a.text) steps.push({ s: 'run', t: 'Waiting for the model', d: secs + ' s' });
+            if (shortThink) steps.push({ s: 'run', t: 'Retrying with a short-thinking hint', d: 'The first try used its whole budget on reasoning.' });
+            if (a.thought) steps.push({ s: busy && !a.text ? 'run' : 'done', t: 'Reasoning', d: a.thought.length + ' characters', think: a.thought.slice(-800) });
+            if (a.text) steps.push({ s: busy ? 'run' : 'done', t: 'Writing the reply', d: a.text.length + ' characters' });
+            if (!busy && a.error) steps.push({ s: 'err', t: 'Stopped', d: a.error });
+            else if (!busy && a.text) steps.push({ s: 'done', t: 'Finished', d: actRun?.end ? secs + ' s' : '' });
+        }
+    }
+    const sig = JSON.stringify(steps); if (force !== true && sig === actSig) return; actSig = sig;
+    const body = $('#act-body'); body.replaceChildren();
+    steps.forEach(s => {
+        const r = el('div', 'act-step ' + s.s), x = el('div'); r.append(el('span', 'act-dot'));
+        x.append(el('b', null, s.t)); if (s.d) x.append(el('small', null, s.d)); if (s.think) x.append(el('div', 'act-think', s.think));
+        r.append(x); body.append(r);
+    });
+    const th = body.querySelector('.act-think'); if (th) th.scrollTop = th.scrollHeight;
+}
+actBtn.onclick = () => { act.hidden = !act.hidden; renderAct(true); };
+$('#act-x').onclick = () => { act.hidden = true; };
+const _sbA = setBusy;
+setBusy = function (b) { const was = busy; _sbA(b); if (b && !was) actRun = { t0: Date.now() }; if (!b && was && actRun) actRun.end = Date.now(); };
+setInterval(renderAct, 300);
+applyLang();
 
 /* ---------- boot ---------- */
 applyTheme();
