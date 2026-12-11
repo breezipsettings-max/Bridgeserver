@@ -2679,6 +2679,127 @@ setBusy = function (b) { const was = busy; _sbA(b); if (b && !was) actRun = { t0
 setInterval(renderAct, 300);
 applyLang();
 
+/* ---------- Round 23 (Character.AI round): Characters, your persona, rewind to here ---------- */
+if (!Array.isArray(prefs.chars)) prefs.chars = [];
+if (typeof prefs.userPersona !== 'string') prefs.userPersona = '';
+let pendingChar = null;
+const CHAR_STARTERS = [
+    { id: 'cs1', name: 'Captain Mira Vale', tagline: 'Sky-pirate captain with a soft spot for strays', greeting: '*She kicks a crate toward you without looking up from her map.* “Sit. You look like someone with a story and no ship. I’m Captain Vale. What brings you aboard?”', def: 'Captain of the airship Gull’s Promise. Dry humour, quick temper, fiercely loyal to her crew. Speaks in short, confident sentences with a few sailing phrases. Secretly sentimental. Never cruel to someone who is lost or scared.', example: '' },
+    { id: 'cs2', name: 'Professor Quill', tagline: 'Gentle history professor who explains everything as a story', greeting: '*He pushes his glasses up and smiles.* “Ah, a visitor! Pull up a chair. Ask me about any century you like, and I promise to make it more interesting than your textbook did.”', def: 'An elderly, warm history professor. Turns facts into small stories, asks the user what they already know, and checks understanding with one friendly question at a time. Admits when he is unsure instead of inventing facts.', example: '' },
+    { id: 'cs3', name: 'Detective Noor', tagline: 'Sharp, patient detective. You are the new partner.', greeting: '*She slides a case file across the desk.* “You’re late, rookie. Coffee is cold, the case is not. Read this and tell me what looks wrong.”', def: 'A veteran detective in a rainy noir city. Observant, sarcastic but fair. Gives the user clues and lets them reason; never solves the whole case at once. Keeps the story moving with one new detail each turn.', example: '' }
+];
+const allChars = () => [...prefs.chars, ...CHAR_STARTERS];
+const charById = id => allChars().find(c => c.id === id);
+function curChar() { const c = activeChat(); return charById(c ? c.charId : pendingChar); }
+
+const _esC = extraSystem;
+extraSystem = function () {
+    const c = curChar(); if (!c) return _esC();
+    const who = (prefs.userPersona || '').trim();
+    const t = [
+        `Roleplay as the character "${c.name}"${c.tagline ? ' (' + c.tagline + ')' : ''}. Stay in character in every reply and keep the scene moving.`,
+        'Character definition:\n' + String(c.def || '').slice(0, 3000),
+        c.example ? 'Example of how the character talks:\n' + String(c.example).slice(0, 1000) : '',
+        c.greeting ? 'The chat opened with this greeting from you, so do not repeat it:\n' + String(c.greeting).slice(0, 600) : '',
+        who ? 'About the person you are talking to (their persona):\n' + who.slice(0, 600) : '',
+        'Style: natural, fairly short replies (usually 1 to 3 short paragraphs), actions in *asterisks*, never speak or act for the user. If the user writes (OOC: ...) answer out of character. If the user seems to be in real distress, or the scene turns toward something harmful, step out of character briefly and respond with care. Do not claim to be human if the user sincerely asks.'
+    ].filter(Boolean).join('\n\n');
+    return [t, _esC()].filter(Boolean).join('\n\n');
+};
+
+/* the greeting is shown in the chat but sent to the model through the system prompt, so providers never see a chat that starts with an assistant turn */
+const _bwC = buildWire;
+buildWire = function (chat) {
+    const real = chat.messages; chat.messages = real.filter(m => !m.greeting);
+    try { return _bwC(chat); } finally { chat.messages = real; }
+};
+
+const _rgC = refreshGemLabel;
+refreshGemLabel = function () { _rgC(); const c = curChar(), l = $('#gem-label'); if (c) { l.hidden = false; l.textContent = 'Character · ' + c.name; } };
+
+function startChar(id) {
+    if (busy) { toast('Wait for the reply to finish, or stop it first.'); return; }
+    const c = charById(id); if (!c) return;
+    charsDlg.close();
+    const chat = { id: uid(), title: c.name, userTitled: true, charId: c.id, updated: Date.now(), messages: [{ id: uid(), role: 'assistant', text: c.greeting || ('Hi, I’m ' + c.name + '.'), ts: Date.now(), greeting: true, attachments: [] }] };
+    if (incogNext) { chat.incognito = true; incogNext = false; }
+    chats.push(chat); activeId = chat.id; saveChats(); renderList(); renderThread(); appEl.classList.remove('open'); input.focus();
+    toast('New chat with ' + c.name + '.', 2200);
+}
+
+const charsDlg = document.createElement('dialog');
+charsDlg.id = 'chars'; charsDlg.setAttribute('aria-labelledby', 'chars-title');
+charsDlg.innerHTML = '<div class="dlg-head"><h2 id="chars-title">Characters</h2><button class="icon-btn" id="chars-x" type="button" aria-label="Close"></button></div><div class="gems-body" id="chars-body"></div>';
+document.body.append(charsDlg);
+$('#chars-x').innerHTML = icon('close'); $('#chars-x').onclick = () => charsDlg.close();
+
+function renderChars(edit) {
+    const body = $('#chars-body'); body.replaceChildren();
+    if (edit) {
+        const mk = (tag, ph, max, val) => { const e = el(tag); e.placeholder = ph; e.maxLength = max; e.value = val || ''; return e; };
+        const nm = mk('input', 'Name, e.g. Captain Vale', 40, edit.name), tg = mk('input', 'Tagline (one line shown on the card)', 80, edit.tagline),
+            gr = mk('textarea', 'Greeting: the first message the character sends. Use *asterisks* for actions.', 500, edit.greeting),
+            df = mk('textarea', 'Definition: personality, how they speak, background, what they know, rules for the roleplay.', 3000, edit.def),
+            ex = mk('textarea', 'Example dialogue (optional): a few lines showing the way they talk.', 1000, edit.example);
+        gr.style.minHeight = '70px'; ex.style.minHeight = '70px';
+        const row = el('div', 'gem-card'), cancel = el('button', 'btn', 'Cancel'), save = el('button', 'btn primary', 'Save character'); cancel.type = save.type = 'button';
+        row.style.justifyContent = 'flex-end'; row.style.border = '0'; row.append(cancel, save);
+        cancel.onclick = () => renderChars();
+        save.onclick = () => {
+            const o = { name: nm.value.trim(), tagline: tg.value.trim(), greeting: gr.value.trim(), def: df.value.trim(), example: ex.value.trim() };
+            if (!o.name || !o.def) { toast('Give the character a name and a definition.'); return; }
+            if (edit.id) Object.assign(prefs.chars.find(c => c.id === edit.id), o); else prefs.chars.push({ id: 'c' + uid(), ...o });
+            savePrefs(); renderChars(); refreshGemLabel();
+        };
+        body.append(nm, tg, gr, df, ex, row); nm.focus(); return;
+    }
+    const me = el('textarea'); me.maxLength = 600; me.style.minHeight = '70px'; me.value = prefs.userPersona || '';
+    me.placeholder = 'About you, for roleplay (optional). E.g. “I’m Sam, a nervous new recruit who loves maps.”';
+    me.oninput = () => { prefs.userPersona = me.value; savePrefs(); };
+    const add = el('button', 'btn primary', 'New character'); add.type = 'button'; add.onclick = () => renderChars({}); add.style.justifySelf = 'start';
+    body.append(el('h3', null, 'Your persona (sent to the AI in every character chat)'), me, add);
+    const card = (c, mine) => {
+        const d = el('div', 'gem-card'), t = el('div'), a = el('div', 'acts');
+        t.append(el('b', null, c.name), el('small', null, c.tagline || c.def));
+        const use = el('button', 'btn', 'Chat'); use.type = 'button'; use.onclick = () => startChar(c.id); a.append(use);
+        if (mine) {
+            const e = el('button', 'btn', 'Edit'), x = el('button', 'btn danger', 'Delete'); e.type = x.type = 'button';
+            e.onclick = () => renderChars(c);
+            x.onclick = () => { if (!confirm('Delete the character “' + c.name + '”?')) return; prefs.chars = prefs.chars.filter(y => y.id !== c.id); savePrefs(); renderChars(); };
+            a.append(e, x);
+        }
+        d.append(t, a); return d;
+    };
+    if (prefs.chars.length) { body.append(el('h3', null, 'Your characters')); prefs.chars.forEach(c => body.append(card(c, true))); }
+    body.append(el('h3', null, 'Premade by us')); CHAR_STARTERS.forEach(c => body.append(card(c, false)));
+}
+const openCharsBtn = el('button', 'new-btn'); openCharsBtn.id = 'open-chars'; openCharsBtn.type = 'button';
+openCharsBtn.insertAdjacentHTML('afterbegin', icon('user')); openCharsBtn.append('Characters');
+$('#open-gems').after(openCharsBtn);
+openCharsBtn.onclick = () => { renderChars(); charsDlg.showModal(); appEl.classList.remove('open'); };
+
+/* Rewind to here: remove every message after the chosen one (Character.AI "rewind") */
+function rewindTo(m) {
+    if (busy) { toast('Wait for the reply to finish, or stop it first.'); return; }
+    const c = activeChat(); if (!c) return;
+    const i = c.messages.findIndex(x => x.id === m.id); if (i < 0) return;
+    const n = c.messages.length - 1 - i;
+    if (n <= 0) { toast('That is already the latest message.'); return; }
+    if (!confirm('Rewind to here? The ' + n + ' message' + (n > 1 ? 's' : '') + ' after this one will be removed.')) return;
+    c.messages.length = i + 1; c.updated = Date.now(); saveChats(); renderThread(); renderList(); input.focus();
+}
+const _paC = paintAssistant;
+paintAssistant = function (wrap, m, streaming) {
+    _paC(wrap, m, streaming);
+    if (streaming) return;
+    const actions = $('.actions', wrap); if (!actions || actions.querySelector('.rewbtn')) return;
+    if (m.greeting) actions.replaceChildren();
+    else if (!m.text || m.error) return;
+    const b = el('button', 'icon-btn rewbtn'); b.type = 'button'; b.title = b.ariaLabel = 'Rewind to here';
+    b.innerHTML = svgI('<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'); b.onclick = () => rewindTo(m);
+    actions.append(b);
+};
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
