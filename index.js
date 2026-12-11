@@ -171,7 +171,7 @@ async function streamKilo(messages, system, signal, onDelta, onThought) {
     }
 }
 
-async function runCloudflare(messages, system, signal) {
+async function runCloudflare(messages, system, signal, onDelta, onThought) {
     const accounts = getAccounts();
     if (!accounts.length) throw new UserError('Cloudflare is not configured on the server.');
     rollNeurons();
@@ -179,7 +179,7 @@ async function runCloudflare(messages, system, signal) {
 
     const anyImages = messages.some(m => m.images?.length);
     const model = anyImages ? CF_VISION_MODEL : CF_MODEL;
-    const body = JSON.stringify({ messages: toOpenAI(system, messages, anyImages), max_tokens: MAX_TOKENS });
+    const body = JSON.stringify({ messages: toOpenAI(system, messages, anyImages), max_tokens: MAX_TOKENS, stream: true });
     let lastErr = null;
 
     for (const acc of accounts) {
@@ -191,10 +191,43 @@ async function runCloudflare(messages, system, signal) {
                 body,
                 signal
             });
+            const isJson = (r.headers.get('content-type') || '').includes('application/json');
+
+            if (r.ok && !isJson) {
+                // Streaming reply: lines like  data: {"response":"..."}  (or OpenAI-style choices[].delta)
+                const reader = r.body.getReader(), dec = new TextDecoder();
+                let buf = '', got = false;
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    buf += dec.decode(value, { stream: true });
+                    let i;
+                    while ((i = buf.indexOf('\n')) >= 0) {
+                        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+                        if (!line.startsWith('data:')) continue;
+                        const payload = line.slice(5).trim();
+                        if (!payload || payload === '[DONE]') continue;
+                        let j; try { j = JSON.parse(payload); } catch (e) { continue; }
+                        const d = j.choices?.[0]?.delta;
+                        const thought = d?.reasoning_content || d?.reasoning;
+                        const text = (typeof j.response === 'string' ? j.response : '') || d?.content || '';
+                        if (thought) onThought(thought);
+                        if (text) { got = true; onDelta(text); }
+                    }
+                }
+                if (!got) throw new Error('empty reply from Cloudflare');
+                neurons.used += 15;
+                return;
+            }
+
             const data = await r.json().catch(() => ({}));
             if (r.ok && data.success) {
+                // Model did not stream: send the whole reply at once.
+                const text = String(data.result?.response ?? data.result?.choices?.[0]?.message?.content ?? '');
+                if (!text) throw new Error('empty reply from Cloudflare');
                 neurons.used += 15;
-                return String(data.result?.response ?? data.result?.choices?.[0]?.message?.content ?? '');
+                onDelta(text);
+                return;
             }
             const errText = JSON.stringify(data.errors || data);
             if (/5021|context window/i.test(errText)) {
@@ -207,11 +240,10 @@ async function runCloudflare(messages, system, signal) {
                 cooldowns[acc.index] = Date.now() + 2 * 60 * 1000;
             }
             // other errors (deprecated/unknown model, bad request) are config problems, not account problems: no cooldown
-
             lastErr = new Error(errText.slice(0, 200));
         } catch (e) {
             if (e instanceof UserError || signal.aborted) throw e;
-            cooldowns[acc.index] = Date.now() + 2 * 60 * 1000;
+            if (!/empty reply/.test(e.message)) cooldowns[acc.index] = Date.now() + 2 * 60 * 1000;
             lastErr = e;
         }
     }
@@ -340,7 +372,7 @@ app.post('/api/chat', async (req, res) => {
             const name = candidates[i];
             try {
                 if (name === 'kilo') await streamKilo(messages, system, ac.signal, onDelta, onThought);
-                else onDelta(await runCloudflare(messages, system, ac.signal));
+                else await runCloudflare(messages, system, ac.signal, onDelta, onThought);
                 lastErr = null;
                 break;
             } catch (e) {
