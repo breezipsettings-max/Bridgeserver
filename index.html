@@ -276,6 +276,13 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
 .addmenu button { display: block; width: 100%; padding: 9px 12px; border: 0; border-radius: 9px; background: none; text-align: left; font-size: 14px; }
 .addmenu button:hover { background: var(--raised); }
 .addmenu small { display: block; color: var(--muted); font-size: 12px; }
+.msg.user { flex-direction: column; align-items: flex-end; gap: 2px; }
+.uactions { display: flex; opacity: 0; transition: opacity .15s; }
+.msg.user:hover .uactions, .uactions:focus-within { opacity: 1; }
+@media (hover: none) { .uactions { opacity: 1; } }
+.edit-box { width: min(640px, 100%); padding: 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.edit-box textarea { min-height: 80px; font-size: 15.5px; }
+.edit-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -407,6 +414,7 @@ const ago = ts => { const s = Math.round((Date.now() - ts) / 1000); return s < 6
 const FENCE = '```';
 
 const ICONS = {
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     clip: '<path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
     send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
@@ -581,7 +589,8 @@ const SUGGESTIONS = [
 
 function emptyState() {
     const wrap = el('section', 'empty');
-    wrap.append(el('h2', null, 'What are we working on?'), el('p', null, 'Ask a question, paste code, or drop in a screenshot and I will read it.'));
+    const hr = new Date().getHours(), hi = hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+    wrap.append(el('h2', null, hi + '. What are we working on?'), el('p', null, 'Ask a question, paste code, or drop in a screenshot and I will read it.'));
     const grid = el('div', 'sugg');
     SUGGESTIONS.forEach(s => {
         const b = el('button'); b.type = 'button';
@@ -636,6 +645,11 @@ function buildMsg(m, streaming) {
         if (m.attachments?.length) { const row = el('div', 'att-row'); m.attachments.forEach(a => row.append(attNode(m, a))); bub.append(row); }
         if (m.text) bub.append(el('div', 'utext', m.text));
         wrap.append(bub);
+        if (m.text) {
+            const ua = el('div', 'uactions'), eb = el('button', 'icon-btn'); eb.type = 'button'; eb.innerHTML = icon('edit');
+            eb.title = eb.ariaLabel = 'Edit message'; eb.onclick = () => editMessage(m);
+            ua.append(eb); wrap.append(ua);
+        }
         return wrap;
     }
     const th = el('details', 'thought');
@@ -1025,6 +1039,28 @@ async function aiTitle(chat) {
     } catch (e) { /* keep the first-message title */ }
 }
 
+function editMessage(m) {
+    if (busy) { toast('Wait for the reply to finish, or stop it first.'); return; }
+    const c = activeChat(), node = $(`[data-id="${m.id}"]`);
+    if (!c || !node) return;
+    const box = el('div', 'edit-box'), ta = el('textarea'), row = el('div', 'edit-row');
+    ta.value = m.text; ta.setAttribute('aria-label', 'Edit your message');
+    const cancel = el('button', 'btn', 'Cancel'), save = el('button', 'btn', 'Save and resend');
+    cancel.type = save.type = 'button';
+    save.style.cssText = 'background:var(--accent);color:var(--accent-ink);border-color:transparent';
+    cancel.onclick = () => renderThread();
+    save.onclick = () => {
+        const t = ta.value.trim(); if (!t) return;
+        const i = c.messages.findIndex(x => x.id === m.id); if (i < 0) return;
+        c.messages.length = i + 1; m.text = t; c.updated = Date.now();
+        saveChats(); renderThread(); generate(c);
+    };
+    ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save.click(); if (e.key === 'Escape') { e.stopPropagation(); cancel.click(); } };
+    row.append(cancel, save); box.append(ta, row); node.replaceChildren(box);
+    ta.focus(); ta.setSelectionRange(t0 = ta.value.length, t0);
+}
+let t0 = 0;
+
 function regenerate() {
     const c = activeChat();
     if (!c || busy) return;
@@ -1277,9 +1313,15 @@ $('#lb-close').onclick = () => { $('#lightbox').hidden = true; };
 input.addEventListener('input', autosize);
 input.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) send(); }
+    if (e.key === 'ArrowUp' && !input.value && !busy) {
+        const last = [...(activeChat()?.messages || [])].reverse().find(x => x.role === 'user' && x.text);
+        if (last) { e.preventDefault(); editMessage(last); }
+    }
 });
 window.addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('#lightbox').hidden = true; $('#viewer').hidden = true; addMenu.hidden = true; closeAdmin(); appEl.classList.remove('open'); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); appEl.classList.add('open'); $('#search').focus(); }
+    if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
     if (e.key === '/' && !e.target.closest('input, textarea, select, dialog')) { e.preventDefault(); input.focus(); }
 });
 window.addEventListener('paste', e => {
