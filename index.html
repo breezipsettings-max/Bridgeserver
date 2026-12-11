@@ -848,17 +848,23 @@ async function generate(chat) {
     let first = true, raf = 0;
     const repaint = () => { raf = 0; paintAssistant(node, m, true); scrollBottom(false); };
     const queue = () => { if (!raf) raf = requestAnimationFrame(repaint); };
-    // Smooth streaming: text that arrives in bursts is revealed a little each frame, faster when the backlog is big.
-    let pending = '', drain = 0;
-    const drainStep = () => {
+    // Smooth streaming: text is revealed at a steady, readable pace (~90 chars/s), speeding up only when a big backlog builds.
+    let pending = '', drain = 0, lastTs = 0, carry = 0;
+    const drainStep = ts => {
         drain = 0;
-        if (!pending) return;
-        const n = Math.max(2, Math.ceil(pending.length / 10));
-        m.text += pending.slice(0, n); pending = pending.slice(n);
-        paintAssistant(node, m, true); scrollBottom(false);
-        if (pending) drain = requestAnimationFrame(drainStep);
+        if (!pending) { lastTs = 0; return; }
+        const dt = lastTs ? Math.min(ts - lastTs, 100) : 16; lastTs = ts;
+        carry += Math.max(90, pending.length * 1.5) * dt / 1000;
+        const n = Math.floor(carry);
+        if (n > 0) {
+            carry -= n;
+            m.text += pending.slice(0, n); pending = pending.slice(n);
+            paintAssistant(node, m, true); scrollBottom(false);
+        }
+        if (pending) drain = requestAnimationFrame(drainStep); else lastTs = 0;
     };
     const flushPending = () => { cancelAnimationFrame(drain); drain = 0; m.text += pending; pending = ''; };
+    const waitDrain = () => new Promise(res => { const t = () => (!pending || signal.aborted ? res() : requestAnimationFrame(t)); t(); });
     const h = {
         delta: t => { if (first) { first = false; lastLatency = Math.round(performance.now() - t0); } pending += t; if (!drain) drain = requestAnimationFrame(drainStep); },
         thought: t => { m.thought += t; queue(); }
@@ -871,6 +877,7 @@ async function generate(chat) {
         if (signal.aborted || e.name === 'AbortError') m.stopped = true;
         else m.error = e.message || 'Something went wrong.';
     } finally {
+        await waitDrain(); // let the typing finish, unless the user pressed stop
         flushPending();
         cancelAnimationFrame(raf);
         abortCtl = null;
