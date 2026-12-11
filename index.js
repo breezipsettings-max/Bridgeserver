@@ -14,11 +14,12 @@ const DAY = 24 * 60 * 60 * 1000;
 // ---------- Config (all optional except at least one AI provider) ----------
 const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET;
 const ADMIN_KEY = process.env.ADMIN_CLUSTER_KEY;
-const KILO_MODEL = process.env.KILO_FREE || 'KILO_AI';
+// KILO_FREE is the API KEY. The model id is a separate variable (it was wrongly using the key as the model name).
+const KILO_MODEL = process.env.KILO_MODEL || 'kilo-auto/free';
 // Set this to a vision-capable model on KILO so the server provider can read screenshots.
 const KILO_VISION_MODEL = process.env.KILO_VISION_MODEL || '';
-const CF_MODEL = process.env.CF_MODEL || '@cf/meta/llama-3.2-1b-instruct';
-const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/meta/llama-3.2-11b-vision-instruct';
+const CF_MODEL = process.env.CF_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/meta/llama-4-scout-17b-16e-instruct';
 const MAX_TOKENS = Number(process.env.MAX_TOKENS) || 1500;
 const MAX_MSG_CHARS = 120000;
 const HISTORY_BUDGET = 100000;
@@ -136,7 +137,7 @@ function toOpenAI(system, messages, vision) {
     return out;
 }
 
-async function streamKILO(messages, system, signal, onDelta, onThought) {
+async function streamKilo(messages, system, signal, onDelta, onThought) {
     const anyImages = messages.some(m => m.images?.length);
     const vision = anyImages && !!KILO_VISION_MODEL;
     const stream = await KILO.chat.completions.create({
@@ -176,7 +177,7 @@ async function runCloudflare(messages, system, signal) {
             const data = await r.json().catch(() => ({}));
             if (r.ok && data.success) {
                 neurons.used += 15;
-                return String(data.result?.response ?? '');
+                return String(data.result?.response ?? data.result?.choices?.[0]?.message?.content ?? '');
             }
             const errText = JSON.stringify(data.errors || data);
             if (/5021|context window/i.test(errText)) {
@@ -185,9 +186,11 @@ async function runCloudflare(messages, system, signal) {
             const daily = /4006|daily free allocation/i.test(errText);
             if (r.status === 429 || daily) {
                 cooldowns[acc.index] = Date.now() + (daily ? DAY : 10 * 60 * 1000);
-            } else {
+            } else if (r.status >= 500) {
                 cooldowns[acc.index] = Date.now() + 2 * 60 * 1000;
             }
+            // other errors (deprecated/unknown model, bad request) are config problems, not account problems: no cooldown
+
             lastErr = new Error(errText.slice(0, 200));
         } catch (e) {
             if (e instanceof UserError || signal.aborted) throw e;
@@ -284,7 +287,7 @@ app.post('/api/chat', async (req, res) => {
     const needsVision = !!messages.at(-1).images?.length;
 
     const candidates = [];
-    if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL)) candidates.push('KILO');
+    if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL)) candidates.push('kilo');
     if (getAccounts().length) candidates.push('cloudflare');
     if (!candidates.length) {
         return res.status(503).json({
@@ -326,7 +329,7 @@ app.post('/api/chat', async (req, res) => {
                 lastErr = e;
                 if (ac.signal.aborted || emitted) break;
                 console.warn(`[${name}] failed: ${e.message}`);
-                if (i < candidates.length - 1) send({ notice: 'The main model was unavailable, so this reply came from the Cloudflare fallback.' });
+                if (i < candidates.length - 1) send({ notice: `${name} failed (${String(e.message).slice(0, 120)}), so this reply came from the ${candidates[i + 1]} fallback.` });
             }
         }
         if (lastErr && !ac.signal.aborted) throw lastErr;
