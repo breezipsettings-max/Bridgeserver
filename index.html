@@ -301,7 +301,7 @@ dialog::backdrop { background: rgba(6, 8, 12, .55); }
         <div class="field">
             <label for="set-provider">Where replies come from</label>
             <select id="set-provider">
-                <option value="kilo">Server: Nemotron 3.5 (Kilo)</option>
+                <option value="kilo">Server: Kilo Auto</option>
                 <option value="cloudflare">Server: Llama (Cloudflare)</option>
                 <option value="puter">Puter: pick a model</option>
             </select>
@@ -353,6 +353,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const fmt = b => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(0) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+const fmtMs = ms => ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : ms + ' ms';
 const fmtNum = n => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
 const fmtDur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; };
 const ago = ts => { const s = Math.round((Date.now() - ts) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`; };
@@ -725,7 +726,7 @@ function renderStaged() {
 /* ---------- model/provider info ---------- */
 let config = null;
 function modelLabel() {
-    if ((prefs.provider === 'kilo' || prefs.provider === 'requesty')) return 'Nemotron 3.5';
+    if ((prefs.provider === 'kilo' || prefs.provider === 'requesty')) return 'Kilo Auto';
     if (prefs.provider === 'cloudflare') return 'Llama on Cloudflare';
     return (PUTER_MODELS.find(m => m[0] === prefs.puterModel) || [0, prefs.puterModel])[1];
 }
@@ -847,8 +848,19 @@ async function generate(chat) {
     let first = true, raf = 0;
     const repaint = () => { raf = 0; paintAssistant(node, m, true); scrollBottom(false); };
     const queue = () => { if (!raf) raf = requestAnimationFrame(repaint); };
+    // Smooth streaming: text that arrives in bursts is revealed a little each frame, faster when the backlog is big.
+    let pending = '', drain = 0;
+    const drainStep = () => {
+        drain = 0;
+        if (!pending) return;
+        const n = Math.max(2, Math.ceil(pending.length / 10));
+        m.text += pending.slice(0, n); pending = pending.slice(n);
+        paintAssistant(node, m, true); scrollBottom(false);
+        if (pending) drain = requestAnimationFrame(drainStep);
+    };
+    const flushPending = () => { cancelAnimationFrame(drain); drain = 0; m.text += pending; pending = ''; };
     const h = {
-        delta: t => { if (first) { first = false; lastLatency = Math.round(performance.now() - t0); } m.text += t; queue(); },
+        delta: t => { if (first) { first = false; lastLatency = Math.round(performance.now() - t0); } pending += t; if (!drain) drain = requestAnimationFrame(drainStep); },
         thought: t => { m.thought += t; queue(); }
     };
     try {
@@ -859,6 +871,7 @@ async function generate(chat) {
         if (signal.aborted || e.name === 'AbortError') m.stopped = true;
         else m.error = e.message || 'Something went wrong.';
     } finally {
+        flushPending();
         cancelAnimationFrame(raf);
         abortCtl = null;
         setBusy(false);
@@ -927,8 +940,8 @@ function updateUsage() {
     const u = $('#usage');
     u.replaceChildren();
     if (!prefs.usage) return;
-    if (lastLatency != null) u.append(el('span', null, `${lastLatency} ms to first word`));
-    if (rtt != null) u.append(el('span', null, `${rtt} ms ping`));
+    if (lastLatency != null) u.append(el('span', null, `${fmtMs(lastLatency)} to first word`));
+    if (rtt != null) u.append(el('span', null, `${fmtMs(rtt)} ping`));
     if (sessionTokens) u.append(el('span', null, `~${fmtNum(sessionTokens)} tokens`));
 }
 
