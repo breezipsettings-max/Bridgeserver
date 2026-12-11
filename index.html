@@ -3126,9 +3126,12 @@ async function syncModelRow() {
     if ($('#set-provider').value !== p) return;
     const cur = modelFor(p), list = (d && d.models) || [];
     sel.innerHTML = '';
-    const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); };
+    const add = (v, t, to = sel) => { const o = document.createElement('option'); o.value = v; o.textContent = t; to.append(o); };
+    const pins = (d && d.pinned) || [];
     add('', 'Default' + (d && d.current ? ' (' + d.current + ')' : ''));
-    list.forEach(m => add(m, m));
+    if (pins.length) { const g = document.createElement('optgroup'); g.label = 'Your favorites'; sel.append(g); pins.forEach(m => add(m, m, g)); }
+    const rest = list.filter(m => !pins.includes(m));
+    if (rest.length) { const g = pins.length ? document.createElement('optgroup') : sel; if (pins.length) { g.label = 'All models'; sel.append(g); } rest.forEach(m => add(m, m, g)); }
     if (cur && !list.includes(cur)) add(cur, cur);
     sel.value = cur; sel.disabled = false;
 }
