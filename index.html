@@ -2100,7 +2100,7 @@ input.addEventListener('keydown', e => {
 /* ---------- more free AI providers: list the ones the server has keys for ---------- */
 function addFreeOptions(c) {
     const sel = $('#set-provider'); if (!sel || !c.free) return;
-    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : ' (free daily quota)'); sel.append(o); } });
+    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : f.id === 'orca' ? ' (free model)' : ' (free daily quota)'); sel.append(o); } });
     sel.value = prefs.provider; refreshChip();
 }
 
