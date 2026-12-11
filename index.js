@@ -22,7 +22,7 @@ const CF_MODEL = process.env.CF_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fa
 const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/meta/llama-4-scout-17b-16e-instruct';
 // If Kilo sends nothing for this long, give up and use the fallback instead of making the user wait.
 const KILO_FIRST_TOKEN_MS = Number(process.env.KILO_FIRST_TOKEN_MS) || 20000;
-const MAX_TOKENS = Number(process.env.MAX_TOKENS) || 1500;
+const MAX_TOKENS = Number(process.env.MAX_TOKENS) || 6000; // reasoning models spend part of this on thinking
 const MAX_MSG_CHARS = 120000;
 const HISTORY_BUDGET = 100000;
 
