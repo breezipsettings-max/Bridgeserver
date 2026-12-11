@@ -2307,10 +2307,11 @@ const spinFrames = [];
 function startSpin() {
     if (spinTimer || blinkTimer || prefs.blink === false || prefs.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         let i = 0;
-    for (let f = 0; f < 35; f++) spinFrames[f] = spinFrames[f] || spinUri(f * 4); // draw all 30 frames once
+    for (let f = 0; f < 30; f++) spinFrames[f] = spinFrames[f] || spinUri(f * 4); // draw all 30 frames once
     spinTimer = setInterval(() => {
         const link = ICON_LINK(); if (link) link.href = spinFrames[i++ % 30];
     }, 33);
+}
 function stopSpin() { if (!spinTimer) return; clearInterval(spinTimer); spinTimer = null; setFavicon(ORIGINAL_ICON); }
 setBusy = function (b) { const was = busy; _sbN(b); if (b && !was) startSpin(); if (!b) stopSpin(); if (was && !b) afterReply(); };
 $('#set-notif').addEventListener('change', async () => {
