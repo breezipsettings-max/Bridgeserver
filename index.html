@@ -391,6 +391,11 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
 .sources a { display: inline-flex; gap: 6px; max-width: 230px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; color: var(--ink); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sources a:hover { background: var(--raised); border-color: var(--accent); }
 .sources a b { color: var(--accent); font-weight: 600; }
+.folder-tag { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 999px; background: var(--raised); color: var(--accent); font-size: 11px; font-weight: 600; vertical-align: 1px; cursor: pointer; }
+#slash-menu { position: fixed; z-index: 60; min-width: 260px; max-width: min(520px, 92vw); max-height: 240px; overflow: auto; background: var(--bg, var(--raised)); border: 1px solid var(--line); border-radius: 12px; padding: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+#slash-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 7px 10px; color: var(--ink); font-size: 13.5px; }
+#slash-menu button small { display: block; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#slash-menu button.sel, #slash-menu button:hover { background: var(--raised); }
 .followups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .followups button { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 6px 12px; font-size: 13px; color: var(--ink); text-align: left; }
 .followups button:hover { background: var(--raised); border-color: var(--accent); }
@@ -519,6 +524,7 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
             <div class="row"><div><label class="lbl" for="set-persona">Personality</label><small>The character the AI writes in (like Grok’s personas). Changes tone only.</small></div><select id="set-persona"><option value="">Default</option><option value="witty">Witty</option><option value="storyteller">Storyteller</option><option value="listener">Supportive listener</option><option value="coach">Motivational coach</option></select></div>
             <label class="row"><div><span class="lbl">Suggested follow-ups</span><small>Show 3 tappable next questions under the latest reply. Uses one extra server request per reply.</small></div><input type="checkbox" class="switch" id="set-follow"></label>
             <div class="row"><div><label class="lbl" for="set-focus">Search focus</label><small>Where the Web button looks: the open web, academic papers (Crossref) or Wikipedia.</small></div><select id="set-focus"><option value="web">Web</option><option value="academic">Academic</option><option value="wiki">Wikipedia</option></select></div>
+            <div class="row stack"><label class="lbl" for="set-prompts">Prompt library</label><small>Type / in the message box to pick one. One per line, written as /name = prompt text.</small><textarea id="set-prompts" rows="6" maxlength="4000"></textarea></div>
             <div class="row stack"><label class="lbl" for="set-instr">Instructions</label><small>The AI keeps these in mind in every chat.</small><textarea id="set-instr" maxlength="2000" placeholder="e.g. keep explanations brief and to the point"></textarea></div>
             <div class="row"><div><label class="lbl" for="set-provider">Where replies come from</label><small>Server models need no account. Puter uses your own Puter account.</small></div><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
             <div class="row"><div><label class="lbl" for="set-model">Puter model</label><small>Only used when Puter is selected. Models marked “images” can read screenshots.</small></div><select id="set-model"></select></div>
@@ -760,7 +766,7 @@ function renderList() {
     tg.lastChild.textContent = showArchived ? 'Back to chats' : 'Archived chats (' + nArch + ')';
     const sl = document.querySelector('.side-label'); if (sl && !sl.dataset.k) { sl.dataset.k = '1'; }
     const items = [...chats].filter(c => !c.incognito && !!c.archived === showArchived).sort((a, b) => (!!b.starred - !!a.starred) || b.updated - a.updated)
-        .filter(c => !q || c.title.toLowerCase().includes(q) || c.messages.some(m => (m.text || '').toLowerCase().includes(q)));
+        .filter(c => !q || c.title.toLowerCase().includes(q) || (c.folder || '').toLowerCase().includes(q) || c.messages.some(m => (m.text || '').toLowerCase().includes(q)));
     if (!items.length) { listEl.append(el('p', 'empty-list', q ? 'No chats match.' : showArchived ? 'No archived chats.' : 'Your chats will show up here.')); return; }
     const anyStar = items.some(c => c.starred), staticLabel = document.querySelector('.side-label');
 
@@ -774,6 +780,7 @@ function renderList() {
 
         const row = el('div', 'chat-item' + (c.id === activeId ? ' active' : ''));
         const open = el('button', 'chat-open', c.title);
+        if (c.folder) { const tag = el('span', 'folder-tag', c.folder); tag.title = 'Show chats in ' + c.folder; tag.onclick = e => { e.stopPropagation(); $('#search').value = c.folder; renderList(); }; open.prepend(tag); }
         open.type = 'button';
         open.onclick = () => selectChat(c.id);
         const acts = el('span', 'chat-actions');
@@ -794,7 +801,10 @@ function renderList() {
             saveChats(); renderList(); renderThread();
             toast(c.archived ? 'Chat archived. Find it under Archived chats.' : 'Chat restored.');
         };
-        acts.append(st, ar, ren, del);
+        const fo = el('button', 'icon-btn' + (c.folder ? ' on' : '')); fo.type = 'button'; fo.title = 'Set folder'; fo.setAttribute('aria-label', 'Set folder for ' + c.title);
+        fo.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+        fo.onclick = () => { const t = prompt('Folder name (leave empty to remove from folder)', c.folder || ''); if (t === null) return; c.folder = t.trim().slice(0, 24) || undefined; saveChats(); renderList(); };
+        acts.append(fo, st, ar, ren, del);
         row.append(open, acts);
         listEl.append(row);
     });
@@ -2010,6 +2020,51 @@ generate = async function (chat) {
     const a = chat.messages[chat.messages.length - 1];
     if (src.length && a && a.role === 'assistant' && a.text && !a.error) { a.sources = src; saveChats(); renderSources($('[data-id="' + a.id + '"]'), src); }
 };
+
+/* ---------- Open WebUI / LibreChat round: prompt library with / shortcuts, folders (tags) ---------- */
+const DEFAULT_PROMPTS = [
+    '/summarize = Summarize the following in 5 short bullet points:',
+    '/explain = Explain this in simple terms, with one example:',
+    '/proofread = Proofread this. Fix grammar and spelling, then list what you changed:',
+    '/translate = Translate this into English:',
+    '/code-review = Review this code for bugs, risks and improvements:'
+].join('\n');
+const promptList = () => (prefs.prompts == null ? DEFAULT_PROMPTS : prefs.prompts).split('\n').map(l => l.match(/^\s*\/?([\w-]{1,24})\s*=\s*(.+)$/)).filter(Boolean).map(m => ({ name: m[1].toLowerCase(), text: m[2].trim() }));
+const _osL = openSettings;
+openSettings = function () { _osL(); $('#set-prompts').value = prefs.prompts == null ? DEFAULT_PROMPTS : prefs.prompts; };
+$('#set-prompts').addEventListener('change', () => { prefs.prompts = $('#set-prompts').value; savePrefs(); });
+const slash = el('div'); slash.id = 'slash-menu'; slash.hidden = true; slash.setAttribute('role', 'listbox'); document.body.append(slash);
+let slashItems = [], slashSel = 0;
+const closeSlash = () => { slash.hidden = true; slashItems = []; };
+function pickSlash(p) { input.value = p.text + '\n'; closeSlash(); autosize(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+function paintSlash() {
+    slash.replaceChildren();
+    slashItems.forEach((p, i) => {
+        const b = el('button', i === slashSel ? 'sel' : ''); b.type = 'button'; b.setAttribute('role', 'option');
+        b.append(document.createTextNode('/' + p.name), el('small', null, p.text));
+        b.onmousedown = e => { e.preventDefault(); pickSlash(p); };
+        slash.append(b);
+    });
+}
+function updateSlash() {
+    const v = input.value;
+    if (!v.startsWith('/') || /\s/.test(v)) return closeSlash();
+    const q = v.slice(1).toLowerCase();
+    slashItems = promptList().filter(p => p.name.includes(q)).slice(0, 8);
+    if (!slashItems.length) return closeSlash();
+    slashSel = Math.min(slashSel, slashItems.length - 1);
+    const r = input.getBoundingClientRect();
+    slash.style.left = Math.max(8, r.left) + 'px'; slash.style.bottom = (window.innerHeight - r.top + 8) + 'px';
+    paintSlash(); slash.hidden = false;
+}
+input.addEventListener('input', updateSlash);
+input.addEventListener('blur', () => setTimeout(closeSlash, 120));
+input.addEventListener('keydown', e => {
+    if (slash.hidden || !slashItems.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); slashSel = (slashSel + (e.key === 'ArrowDown' ? 1 : slashItems.length - 1)) % slashItems.length; paintSlash(); }
+    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pickSlash(slashItems[slashSel]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeSlash(); }
+}, true);
 
 /* ---------- boot ---------- */
 applyTheme();
