@@ -342,6 +342,13 @@ app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, htmlFile));
 });
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
+// Round 20: service worker (notifications that work on phones) and web app manifest (Install button)
+app.get('/sw.js', (req, res) => {
+    res.type('application/javascript').set('Cache-Control', 'no-cache').send("self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));self.addEventListener('fetch',()=>{});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(l=>{for(const c of l){if('focus' in c)return c.focus();}return self.clients.openWindow('/');}));});");
+});
+app.get('/manifest.webmanifest', (req, res) => {
+    res.type('application/manifest+json').json({ name: 'Cluster Sync Engine', short_name: 'Cluster Sync', start_url: '/', display: 'standalone', background_color: '#faf9f5', theme_color: '#0c7c75', icons: [{ src: '/assets/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/assets/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+});
 
 const server = createServer(app);
 const wss = new WebSocketServer({ server });
