@@ -285,6 +285,27 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
 .edit-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .dl-main { color: var(--accent); font-weight: 600; }
 .icon-btn.on { color: var(--accent); }
+
+/* round 4: profile, tabs, skeletons, looks */
+.pbtn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 10px; background: none; text-align: left; font-size: 14px; }
+.pbtn:hover { background: var(--raised); }
+.avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; }
+.pbtn small { color: var(--muted); }
+.pwrap { position: relative; }
+.pmenu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 40; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 8px 28px rgba(0,0,0,.14); }
+.pmenu .foot-btn, .pmenu .pm-note { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 9px; }
+.pm-note { color: var(--muted); font-size: 12.5px; }
+.tabs { display: flex; gap: 4px; padding: 0 16px 8px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.tab { flex: none; border: 0; background: none; padding: 6px 12px; border-radius: 999px; color: var(--muted); font-size: 13.5px; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { background: var(--raised); color: var(--ink); font-weight: 500; }
+.skel { height: 14px; margin: 12px 0; border-radius: 7px; background: linear-gradient(90deg, var(--raised) 25%, var(--line) 50%, var(--raised) 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+.skel.s { height: 10px; width: 55%; opacity: .7; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+:root[data-font="sans"] .prose { font-family: var(--font); font-size: 16px; }
+:root[data-width="wide"] .thread { max-width: 62rem; }
+:root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="allow"]) * { animation-duration: .01ms !important; transition: none !important; } }
 </style>
 </head>
 <body>
@@ -302,7 +323,14 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
         <nav class="chat-list" id="chat-list" aria-label="Chats"></nav>
         <div class="side-foot">
             <button class="foot-btn" id="open-admin" type="button" hidden>Admin panel</button>
-            <button class="foot-btn" id="open-settings" type="button">Settings</button>
+            <div class="pwrap"><div class="pmenu" id="pmenu" hidden>
+                    <div class="pm-note" id="pm-name">Guest</div>
+                    <button class="foot-btn" id="open-settings" type="button">Settings</button>
+                    <button class="foot-btn" id="open-keys" type="button">Keyboard shortcuts</button>
+                    <button class="foot-btn" id="open-about" type="button">About this app</button>
+                    <button class="foot-btn" id="open-clearname" type="button">Clear my name</button>
+                </div>
+                <button class="pbtn" id="profile-btn" type="button" aria-haspopup="menu"><span class="avatar" id="avatar">?</span><span><span id="pname">Guest</span><br><small>Saved on this device</small></span></button></div>
             <div class="conn" id="conn"><i></i><span>Connecting…</span></div>
         </div>
     </aside>
@@ -352,40 +380,41 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
         <h2 id="settings-title">Settings</h2>
         <button class="icon-btn" id="settings-x" type="button" aria-label="Close settings" data-icon="close"></button>
     </div>
+    <div class="tabs" role="tablist" id="tabs">
+        <button class="tab" role="tab" data-tab="profile" type="button">Profile</button>
+        <button class="tab" role="tab" data-tab="look" type="button">Appearance</button>
+        <button class="tab" role="tab" data-tab="ai" type="button">Your AI</button>
+        <button class="tab" role="tab" data-tab="data" type="button">Privacy</button>
+        <button class="tab" role="tab" data-tab="well" type="button">Wellbeing</button>
+    </div>
     <div class="dlg-body">
-        <div class="field">
-            <label for="set-provider">Where replies come from</label>
-            <select id="set-provider">
-                <option value="kilo">Server: Kilo Auto</option>
-                <option value="cloudflare">Server: Llama (Cloudflare)</option>
-                <option value="puter">Puter: pick a model</option>
-            </select>
-        </div>
-        <div class="field">
-            <label for="set-model">Puter model</label>
-            <select id="set-model"></select>
-            <small>Only used when Puter is selected. Models marked “images” can read screenshots.</small>
-        </div>
-        <div class="field">
-            <label for="set-instr">Custom instructions</label>
-            <textarea id="set-instr" maxlength="2000" placeholder="For example: answer briefly, and explain code step by step."></textarea>
-        </div>
-        <div class="field">
-            <label for="set-theme">Theme</label>
-            <select id="set-theme">
-                <option value="auto">Match my device</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-            </select>
-        </div>
-        <label class="toggle"><span>Save chats on this device</span><input type="checkbox" id="set-persist"></label>
-        <label class="toggle"><span>Follow new messages while they stream</span><input type="checkbox" id="set-scroll"></label>
-        <label class="toggle"><span>Show speed and token estimate</span><input type="checkbox" id="set-usage"></label>
-        <hr class="sep">
-        <div class="btnrow">
-            <button class="btn" id="btn-export" type="button">Export this chat</button>
-            <button class="btn danger" id="btn-clear" type="button">Delete all chats</button>
-        </div>
+        <div id="set-skel" hidden><div class="skel" style="width:30%"></div><div class="skel s"></div><div class="skel" style="width:40%"></div><div class="skel s"></div><div class="skel" style="width:35%"></div></div>
+        <section class="panel" data-panel="profile" hidden>
+            <div class="field"><label for="set-name">What should we call you?</label><input id="set-name" maxlength="30" placeholder="Your name"><small>Used in the greeting and your profile icon. Stays on this device.</small></div>
+            <label class="toggle"><span>Personalized greetings</span><input type="checkbox" id="set-greet"></label>
+        </section>
+        <section class="panel" data-panel="look" hidden>
+            <div class="field"><label for="set-theme">Theme</label><select id="set-theme"><option value="auto">Match my device</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+            <div class="field"><label for="set-font">Response font</label><select id="set-font"><option value="serif">Serif</option><option value="sans">Sans</option></select></div>
+            <div class="field"><label for="set-width">Transcript width</label><select id="set-width"><option value="narrow">Narrow</option><option value="wide">Wide</option></select></div>
+            <div class="field"><label for="set-motion">Motion</label><select id="set-motion"><option value="system">Follow my system</option><option value="reduce">Reduce motion</option></select></div>
+            <div class="field"><label for="set-popups">Popups</label><select id="set-popups"><option value="auto">Auto-dismiss</option><option value="stay">Stay until I close them</option></select></div>
+            <label class="toggle"><span>Follow new messages while they stream</span><input type="checkbox" id="set-scroll"></label>
+            <label class="toggle"><span>Show speed and token estimate</span><input type="checkbox" id="set-usage"></label>
+        </section>
+        <section class="panel" data-panel="ai" hidden>
+            <div class="field"><label for="set-provider">Where replies come from</label><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
+            <div class="field"><label for="set-model">Puter model</label><select id="set-model"></select><small>Only used when Puter is selected. Models marked “images” can read screenshots.</small></div>
+            <div class="field"><label for="set-instr">Custom instructions</label><textarea id="set-instr" maxlength="2000" placeholder="For example: answer briefly, and explain code step by step."></textarea></div>
+        </section>
+        <section class="panel" data-panel="data" hidden>
+            <label class="toggle"><span>Save chats on this device</span><input type="checkbox" id="set-persist"></label>
+            <hr class="sep">
+            <div class="btnrow"><button class="btn" id="btn-export" type="button">Export this chat</button><button class="btn" id="btn-export-all" type="button">Export all chats</button><button class="btn danger" id="btn-clear" type="button">Delete all chats</button></div>
+        </section>
+        <section class="panel" data-panel="well" hidden>
+            <div class="field"><label for="set-break">Break reminders</label><select id="set-break"><option value="0">Off</option></select><small>Get a nudge to take a break. Counts from when you opened this page.</small></div>
+        </section>
     </div>
     <div class="dlg-foot"><button class="btn primary" id="settings-done" type="button">Done</button></div>
 </dialog>
@@ -437,7 +466,7 @@ const markSVG = () => '<svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
 function toast(msg, ms = 3500) {
     const t = el('div', 'toast', msg);
     $('#toasts').append(t);
-    setTimeout(() => t.remove(), ms);
+    if (prefs.popups === 'stay') { t.title = 'Click to dismiss'; t.onclick = () => t.remove(); } else setTimeout(() => t.remove(), ms);
 }
 
 /* ---------- models ---------- */
@@ -461,7 +490,7 @@ const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat ap
 
 /* ---------- state & persistence ---------- */
 const PREF_KEY = 'cse.prefs.v2', CHAT_KEY = 'cse.chats.v2', ACTIVE_KEY = 'cse.active', ADMIN_TOKEN_KEY = 'cse.admin';
-const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '' };
+const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '', name: '', greet: true, font: 'serif', width: 'narrow', motion: 'system', popups: 'auto', brk: 0 };
 
 function loadPrefs() {
     try {
@@ -607,7 +636,7 @@ const SUGGESTIONS = [
 function emptyState() {
     const wrap = el('section', 'empty');
     const hr = new Date().getHours(), hi = hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
-    wrap.append(el('h2', null, hi + '. What are we working on?'), el('p', null, 'Ask a question, paste code, or drop in a screenshot and I will read it.'));
+    wrap.append(el('h2', null, hi + (prefs.greet && prefs.name.trim() ? ', ' + prefs.name.trim() : '') + '. What are we working on?'), el('p', null, 'Ask a question, paste code, or drop in a screenshot and I will read it.'));
     const grid = el('div', 'sugg');
     SUGGESTIONS.forEach(s => {
         const b = el('button'); b.type = 'button';
@@ -638,7 +667,7 @@ function fileCard(a, clickable) {
 }
 function openViewer(a) {
     $('#viewer-title').textContent = a.name;
-    $('#viewer-meta').textContent = `${lineCount(a.content)} lines`;
+    $('#viewer-meta').textContent = a.meta ?? `${lineCount(a.content)} lines`;
     $('#viewer-text').textContent = a.content || '';
     $('#viewer').hidden = false;
 }
@@ -1288,7 +1317,72 @@ $('#new-chat').onclick = newChat;
 $('#search').oninput = renderList;
 $('#side-open').onclick = () => appEl.classList.add('open');
 $('#side-close').onclick = $('#scrim').onclick = () => appEl.classList.remove('open');
-$('#open-settings').onclick = $('#model-chip').onclick = openSettings;
+
+/* ---------- round 4: profile, tabs, looks, reminders ---------- */
+const HRS = $('#set-break'); for (let h = 1; h <= 12; h++) HRS.append(Object.assign(el('option', null, h + (h === 1 ? ' hour' : ' hours')), { value: h }));
+function applyLook() {
+    const r = document.documentElement.dataset;
+    r.font = prefs.font; r.width = prefs.width; if (prefs.motion === 'reduce') r.motion = 'reduce'; else delete r.motion;
+}
+function refreshProfile() {
+    const n = (prefs.name || '').trim();
+    $('#pname').textContent = n || 'Guest'; $('#pm-name').textContent = n || 'Guest';
+    $('#avatar').textContent = n ? n[0].toUpperCase() : '?';
+    $('#open-clearname').hidden = !n;
+}
+let nextBreak = Date.now() + 36e5 * (prefs.brk || 0);
+setInterval(() => {
+    if (!prefs.brk || Date.now() < nextBreak) return;
+    const hrs = Math.round((Date.now() - pageStart) / 36e5);
+    toast(`You've been here about ${hrs} hour${hrs === 1 ? '' : 's'}. Maybe stretch and grab some water?`, 12000);
+    nextBreak = Date.now() + 36e5 * prefs.brk;
+}, 30000);
+const pageStart = Date.now();
+function showTab(name) {
+    settingsDlg.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
+    const panels = [...settingsDlg.querySelectorAll('.panel')], sk = $('#set-skel');
+    panels.forEach(x => x.hidden = true); sk.hidden = false;
+    clearTimeout(showTab.t);
+    showTab.t = setTimeout(() => { sk.hidden = true; panels.find(x => x.dataset.panel === name).hidden = false; }, 200);
+}
+$('#tabs').onclick = e => { const t = e.target.closest('.tab'); if (t) showTab(t.dataset.tab); };
+const _open = openSettings;
+openSettings = function () {
+    _open();
+    $('#set-name').value = prefs.name; $('#set-greet').checked = prefs.greet; $('#set-font').value = prefs.font;
+    $('#set-width').value = prefs.width; $('#set-motion').value = prefs.motion; $('#set-popups').value = prefs.popups; HRS.value = String(prefs.brk || 0);
+    showTab('profile');
+};
+const _read = readSettings;
+readSettings = function () {
+    _read();
+    prefs.name = $('#set-name').value; prefs.greet = $('#set-greet').checked; prefs.font = $('#set-font').value;
+    prefs.width = $('#set-width').value; prefs.motion = $('#set-motion').value; prefs.popups = $('#set-popups').value;
+    const b = +HRS.value; if (b !== prefs.brk) nextBreak = Date.now() + 36e5 * b; prefs.brk = b;
+    savePrefs(); applyLook(); refreshProfile();
+    if (!activeChat()?.messages.length) renderThread();
+};
+['set-name', 'set-greet', 'set-font', 'set-width', 'set-motion', 'set-popups', 'set-break'].forEach(id => $('#' + id).addEventListener(id === 'set-name' ? 'input' : 'change', () => readSettings()));
+const pmenu = $('#pmenu');
+$('#profile-btn').onclick = e => { e.stopPropagation(); pmenu.hidden = !pmenu.hidden; };
+document.addEventListener('click', e => { if (!pmenu.hidden && !pmenu.contains(e.target)) pmenu.hidden = true; });
+$('#open-settings').addEventListener('click', () => { pmenu.hidden = true; });
+$('#open-keys').onclick = () => { pmenu.hidden = true; openViewer({ name: 'Keyboard shortcuts', meta: '', content: 'Enter            Send message\nShift+Enter      New line\nUp arrow         Edit your last message (empty box)\nCtrl/Cmd+Enter   Save an edited message\nCtrl/Cmd+K       Search chats\nAlt+N            New chat\n/                Focus the message box\nEsc              Close popups' }); };
+$('#open-about').onclick = () => { pmenu.hidden = true; openViewer({ name: 'About Cluster Sync Engine', meta: '', content: 'A chat site hosted on Render.\nReplies come from Kilo Auto, Cloudflare Workers AI (Llama), or Puter models in your browser.\nYour chats, name and settings are saved only on this device.' }); };
+$('#open-clearname').onclick = () => { pmenu.hidden = true; prefs.name = ''; savePrefs(); refreshProfile(); if (!activeChat()?.messages.length) renderThread(); toast('Name cleared.'); };
+$('#btn-export-all').onclick = () => {
+    if (!chats.length) { toast('No chats to export yet.'); return; }
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(chats.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: (m.attachments || []).map(x => ({ name: x.name, size: x.size, kind: x.kind })) })) })), null, 2)], { type: 'application/json' }));
+    a.download = 'cluster-sync-chats.json'; document.body.append(a); a.click(); a.remove(); toast('Exported ' + chats.length + ' chats.');
+};
+let bootDone = false; const _rl = renderList;
+renderList = function () {
+    _rl();
+    if (!bootDone && !chats.length) listEl.replaceChildren(...[70, 55, 80].map(w => { const d = el('div', 'skel'); d.style.width = w + '%'; return d; }));
+};
+applyLook(); refreshProfile(); renderList();
+
+$('#open-settings').onclick = $('#model-chip').onclick = () => openSettings();
 $('#settings-x').onclick = $('#settings-done').onclick = () => settingsDlg.close();
 settingsDlg.addEventListener('click', e => { if (e.target === settingsDlg) settingsDlg.close(); });
 ['set-provider', 'set-model', 'set-theme', 'set-persist', 'set-scroll', 'set-usage'].forEach(id => $('#' + id).addEventListener('change', readSettings));
@@ -1344,7 +1438,7 @@ input.addEventListener('keydown', e => {
     }
 });
 window.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('#lightbox').hidden = true; $('#viewer').hidden = true; addMenu.hidden = true; closeAdmin(); appEl.classList.remove('open'); }
+    if (e.key === 'Escape') { pmenu.hidden = true; $('#lightbox').hidden = true; $('#viewer').hidden = true; addMenu.hidden = true; closeAdmin(); appEl.classList.remove('open'); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); appEl.classList.add('open'); $('#search').focus(); }
     if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
     if (e.key === '/' && !e.target.closest('input, textarea, select, dialog')) { e.preventDefault(); input.focus(); }
@@ -1369,7 +1463,7 @@ renderList();
 renderThread();
 if (adminToken()) $('#open-admin').hidden = false;
 fetch('/api/register-visitor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
-fetch('/api/config').then(r => r.json()).then(c => { config = c; buildVersion = c.version; refreshNotice(); }).catch(() => {});
+fetch('/api/config').then(r => r.json()).then(c => { config = c; buildVersion = c.version; refreshNotice(); }).catch(() => {}).finally(() => { bootDone = true; renderList(); });
 connectWS();
 })();
 </script>
