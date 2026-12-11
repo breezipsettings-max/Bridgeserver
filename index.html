@@ -306,6 +306,14 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
 .photo-actions button { border: 1px solid var(--line); border-radius: 10px; background: transparent; padding: 7px 12px; font-size: 13.5px; }
 .photo-actions button:hover { background: var(--raised); }
 
+/* round 7: Claude features (incognito, stars, preview, styles) */
+.incog-label { margin-left: auto; padding: 3px 10px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 600; }
+body.incog .top { box-shadow: inset 0 -2px 0 var(--ink); }
+body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
+.chat-item .icon-btn.on { color: var(--accent); }
+.pv-box { width: min(1000px, 100%); height: 86vh; }
+.pv-box iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+
 /* round 4: profile, tabs, skeletons, looks */
 .pbtn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 10px; background: none; text-align: left; font-size: 14px; }
 .pbtn:hover { background: var(--raised); }
@@ -403,6 +411,8 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
         <header class="top">
             <button class="icon-btn only-mobile" id="side-open" type="button" aria-label="Open sidebar" data-icon="menu"></button>
             <h1 id="chat-title">New chat</h1>
+            <span class="incog-label" id="incog-label" hidden>Incognito · not saved</span>
+            <button class="icon-btn" id="incog-btn" type="button" aria-label="Toggle incognito chat" title="Incognito chat: not saved, gone when you leave"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10a7 7 0 0 1 14 0v10l-3-2-2 2-2-2-2 2-2-2z"/><circle cx="9.5" cy="10.5" r="1" fill="currentColor"/><circle cx="14.5" cy="10.5" r="1" fill="currentColor"/></svg></button>
             <div class="usage" id="usage" aria-live="off"></div>
         </header>
         <div class="scroll" id="scroll"><div class="thread" id="thread"></div></div>
@@ -472,6 +482,7 @@ button.fcard:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--l
         </section>
         <section class="panel" data-panel="ai" hidden>
             <h3>Your AI</h3>
+            <div class="row"><div><label class="lbl" for="set-style">Response style</label><small>How the AI writes its replies.</small></div><select id="set-style"><option value="normal">Normal</option><option value="concise">Concise</option><option value="explanatory">Explanatory</option><option value="formal">Formal</option><option value="learning">Learning</option></select></div>
             <div class="row stack"><label class="lbl" for="set-instr">Instructions</label><small>The AI keeps these in mind in every chat.</small><textarea id="set-instr" maxlength="2000" placeholder="e.g. keep explanations brief and to the point"></textarea></div>
             <div class="row"><div><label class="lbl" for="set-provider">Where replies come from</label><small>Server models need no account. Puter uses your own Puter account.</small></div><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
             <div class="row"><div><label class="lbl" for="set-model">Puter model</label><small>Only used when Puter is selected. Models marked “images” can read screenshots.</small></div><select id="set-model"></select></div>
@@ -572,7 +583,7 @@ const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat ap
 
 /* ---------- state & persistence ---------- */
 const PREF_KEY = 'cse.prefs.v2', CHAT_KEY = 'cse.chats.v2', ACTIVE_KEY = 'cse.active', ADMIN_TOKEN_KEY = 'cse.admin';
-const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '', name: '', greet: true, font: 'sans', width: 'wide', motion: 'system', popups: 'auto', brk: 0 };
+const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '', name: '', greet: true, font: 'sans', width: 'wide', motion: 'system', popups: 'auto', brk: 0, style: 'normal' };
 
 function loadPrefs() {
     try {
@@ -617,8 +628,8 @@ function saveChats() {
         if (!prefs.persist) return;
         for (let i = 0; i < 8; i++) {
             try {
-                localStorage.setItem(CHAT_KEY, JSON.stringify(chats));
-                localStorage.setItem(ACTIVE_KEY, activeId || '');
+                localStorage.setItem(CHAT_KEY, JSON.stringify(chats.filter(c => !c.incognito)));
+                localStorage.setItem(ACTIVE_KEY, (activeChat()?.incognito ? '' : activeId) || '');
                 return;
             } catch (e) {
                 const victim = [...chats].filter(c => c.id !== activeId).sort((a, b) => a.updated - b.updated)[0];
@@ -674,7 +685,13 @@ function renderMarkdown(target, text, final) {
         const btn = el('button', 'copy', 'Copy');
         btn.type = 'button';
         btn.onclick = () => copyText(pre.textContent).then(() => { btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy', 1800); }, () => {});
-        const grp = el('span'); grp.append(dl, btn); bar.append(grp);
+        const grp = el('span');
+        if (final && /^html?$/i.test(lang) && /<\w+/.test(pre.textContent)) {
+            const pv = el('button', 'copy', 'Preview'); pv.type = 'button'; pv.title = 'Run this page in a safe sandbox';
+            pv.onclick = () => openPreview(fname || 'Preview', pre.textContent);
+            grp.append(pv);
+        }
+        grp.append(dl, btn); bar.append(grp);
         pre.replaceWith(box);
         box.append(bar, pre);
     });
@@ -690,10 +707,19 @@ jumpBtn.onclick = () => { stick = true; scrollBottom(true); };
 function renderList() {
     const q = $('#search').value.trim().toLowerCase();
     listEl.replaceChildren();
-    const items = [...chats].sort((a, b) => b.updated - a.updated)
+    const items = [...chats].filter(c => !c.incognito).sort((a, b) => (!!b.starred - !!a.starred) || b.updated - a.updated)
         .filter(c => !q || c.title.toLowerCase().includes(q) || c.messages.some(m => (m.text || '').toLowerCase().includes(q)));
     if (!items.length) { listEl.append(el('p', 'empty-list', q ? 'No chats match.' : 'Your chats will show up here.')); return; }
-    items.forEach(c => {
+    const anyStar = items.some(c => c.starred), staticLabel = document.querySelector('.side-label');
+
+    if (staticLabel) staticLabel.hidden = anyStar;
+
+    items.forEach((c, i) => {
+
+        if (anyStar && i === 0 && c.starred) listEl.append(el('div', 'side-label', 'Starred'));
+
+        if (anyStar && !c.starred && (i === 0 || items[i - 1].starred)) listEl.append(el('div', 'side-label', 'Recents'));
+
         const row = el('div', 'chat-item' + (c.id === activeId ? ' active' : ''));
         const open = el('button', 'chat-open', c.title);
         open.type = 'button';
@@ -703,7 +729,11 @@ function renderList() {
         ren.onclick = () => { const t = prompt('Rename chat', c.title); if (t && t.trim()) { c.title = t.trim().slice(0, 60); c.userTitled = true; saveChats(); renderList(); if (c.id === activeId) $('#chat-title').textContent = c.title; } };
         const del = el('button', 'icon-btn'); del.type = 'button'; del.innerHTML = icon('trash'); del.setAttribute('aria-label', 'Delete ' + c.title);
         del.onclick = () => deleteChat(c.id);
-        acts.append(ren, del);
+        const st = el('button', 'icon-btn' + (c.starred ? ' on' : '')); st.type = 'button';
+        st.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="' + (c.starred ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>';
+        st.setAttribute('aria-label', (c.starred ? 'Unstar ' : 'Star ') + c.title);
+        st.onclick = () => { c.starred = !c.starred; saveChats(); renderList(); };
+        acts.append(st, ren, del);
         row.append(open, acts);
         listEl.append(row);
     });
@@ -1030,7 +1060,7 @@ function buildWire(chat) {
 async function serverStream(messages, signal, h) {
     const res = await fetch('/api/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-        body: JSON.stringify({ provider: prefs.provider, messages, system: prefs.instructions.trim() })
+        body: JSON.stringify({ provider: prefs.provider, messages, system: extraSystem() })
     });
     if (!res.ok) {
         let msg = `Request failed (${res.status}).`;
@@ -1058,7 +1088,7 @@ async function serverStream(messages, signal, h) {
 
 async function puterStream(messages, signal, h) {
     if (!window.puter) throw new Error('Puter failed to load. Check your connection or switch to a server model in Settings.');
-    const system = BASE_SYSTEM + (prefs.instructions.trim() ? '\n\nUser’s custom instructions:\n' + prefs.instructions.trim() : '');
+    const system = BASE_SYSTEM + (extraSystem() ? '\n\nUser’s custom instructions and style:\n' + extraSystem() : '');
     const last = messages[messages.length - 1], history = messages.slice(0, -1);
     const opts = { model: prefs.puterModel, stream: true };
     let resp;
@@ -1232,6 +1262,7 @@ function send() {
     let chat = activeChat();
     if (!chat) {
         chat = { id: uid(), title: 'New chat', updated: Date.now(), messages: [] };
+        if (incogNext) { chat.incognito = true; incogNext = false; }
         chats.push(chat); activeId = chat.id;
     }
     const msg = {
@@ -1451,6 +1482,58 @@ readSettings = function () {
     if (!activeChat()?.messages.length) renderThread();
 };
 ['set-name', 'set-greet', 'set-font', 'set-width', 'set-motion', 'set-popups', 'set-break'].forEach(id => $('#' + id).addEventListener(id === 'set-name' ? 'input' : 'change', () => readSettings()));
+/* ---------- round 7: Claude features ---------- */
+const STYLE_TEXT = {
+    normal: '',
+    concise: 'Style: be concise. Give short, direct answers with no preamble or filler. Use lists only when they genuinely help.',
+    explanatory: 'Style: be explanatory. Teach the reasoning step by step, define terms, and give examples when they help.',
+    formal: 'Style: write in a formal, professional tone. No slang, no emoji, complete sentences.',
+    learning: 'Style: act as a patient tutor. Guide the user with questions and hints before giving the full answer, and check their understanding.'
+};
+function extraSystem() { return [STYLE_TEXT[prefs.style] || '', prefs.instructions.trim()].filter(Boolean).join('\n\n'); }
+const _openS2 = openSettings;
+openSettings = function () { _openS2(); $('#set-style').value = prefs.style || 'normal'; };
+const _readS2 = readSettings;
+readSettings = function () { _readS2(); prefs.style = $('#set-style').value; savePrefs(); };
+$('#set-style').addEventListener('change', () => readSettings());
+
+let incogNext = false;
+function applyIncog() {
+    const c = activeChat(), on = c ? !!c.incognito : incogNext;
+    document.body.classList.toggle('incog', on);
+    $('#incog-label').hidden = !on;
+    $('#incog-btn').setAttribute('aria-pressed', String(on));
+}
+const _rt = renderThread;
+renderThread = function () { _rt(); applyIncog(); };
+$('#incog-btn').onclick = () => {
+    if (busy) { toast('Wait for the reply to finish, or stop it first.'); return; }
+    const c = activeChat();
+    if (c && c.incognito) {
+        if (c.messages.length && !confirm('Leave incognito? This chat will be discarded.')) return;
+        chats = chats.filter(x => x !== c); activeId = null; incogNext = false;
+    } else if (c) { activeId = null; incogNext = true; }
+    else incogNext = !incogNext;
+    saveChats(); renderList(); renderThread();
+    if (incogNext) toast('Incognito chat: not saved, and gone when you leave or reload.');
+};
+const _nc = newChat;
+newChat = function () { incogNext = false; _nc(); };
+$('#new-chat').onclick = () => newChat();
+function openPreview(name, html) {
+    document.getElementById('pv')?.remove();
+    const ov = el('div', 'viewer'); ov.id = 'pv';
+    const box = el('div', 'viewer-box pv-box'), head = el('div', 'viewer-head');
+    const t = el('span', null, name); t.append(el('small', null, 'Preview'));
+    const x = el('button', 'icon-btn'); x.type = 'button'; x.innerHTML = icon('close'); x.setAttribute('aria-label', 'Close preview');
+    head.append(t, x);
+    const fr = el('iframe'); fr.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals'); fr.title = 'Preview of ' + name; fr.srcdoc = html;
+    box.append(head, fr); ov.append(box); document.body.append(ov);
+    const close = () => { ov.remove(); document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    x.onclick = close; ov.onclick = e => { if (e.target === ov) close(); }; document.addEventListener('keydown', esc);
+}
+
 /* ---------- round 6: profile photo and welcome screen ---------- */
 $('#photo-up').onclick = () => $('#photo-file').click();
 $('#photo-rm').onclick = () => { delete prefs.photo; savePrefs(); refreshProfile(); };
@@ -1486,7 +1569,7 @@ $('#open-about').onclick = () => { pmenu.hidden = true; openViewer({ name: 'Abou
 $('#open-clearname').onclick = () => { pmenu.hidden = true; prefs.name = ''; savePrefs(); refreshProfile(); if (!activeChat()?.messages.length) renderThread(); toast('Name cleared.'); };
 $('#btn-export-all').onclick = () => {
     if (!chats.length) { toast('No chats to export yet.'); return; }
-    const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(chats.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: (m.attachments || []).map(x => ({ name: x.name, size: x.size, kind: x.kind })) })) })), null, 2)], { type: 'application/json' }));
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(chats.filter(c => !c.incognito).map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: (m.attachments || []).map(x => ({ name: x.name, size: x.size, kind: x.kind })) })) })), null, 2)], { type: 'application/json' }));
     a.download = 'cluster-sync-chats.json'; document.body.append(a); a.click(); a.remove(); toast('Exported ' + chats.length + ' chats.');
 };
 let bootDone = false; const _rl = renderList;
