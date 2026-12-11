@@ -459,7 +459,7 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
                 <div class="staged" id="staged" hidden></div>
                 <textarea id="input" rows="1" placeholder="Message, or paste or drop a screenshot" aria-label="Message"></textarea>
                 <div class="comp-row">
-                    <input type="file" id="file" multiple hidden accept="image/*,video/*,.zip,.txt,.md,.js,.mjs,.ts,.tsx,.jsx,.json,.html,.css,.py,.java,.c,.cpp,.cs,.go,.rs,.sh,.yml,.yaml,.xml,.csv,.log,.sql">
+                    <input type="file" id="file" multiple hidden accept="image/*,video/*,.zip,.txt,.md,.js,.mjs,.ts,.tsx,.jsx,.json,.html,.css,.py,.java,.c,.cpp,.cs,.go,.rs,.sh,.yml,.yaml,.xml,.csv,.log,.sql,.pdf,.docx,.pptx,.xlsx,.tsv,.ini,.toml,.env,.rb,.php,.swift,.kt,.lua,.r,.tex,.srt,.vtt,.svg,.jsonl,.ipynb,.bat,.ps1,.vue,.svelte,.scss,.less,.dart">
                     <span class="addwrap"><button class="icon-btn" id="attach" type="button" aria-label="Add files or images" aria-haspopup="menu" data-icon="clip"></button>
                     <div class="addmenu" id="add-menu" role="menu" hidden>
                         <button type="button" role="menuitem" id="add-files">Upload files or images<small>Code, text, ZIP, screenshots, video</small></button>
@@ -498,6 +498,7 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
         <button class="tab" role="tab" data-tab="look" data-icon="palette" type="button">Appearance</button>
         <button class="tab" role="tab" data-tab="ai" data-icon="spark" type="button">Your AI</button>
         <button class="tab" role="tab" data-tab="data" data-icon="shield" type="button">Privacy</button>
+        <button class="tab" role="tab" data-tab="notif" data-icon="bell" type="button">Notifications</button>
         <button class="tab" role="tab" data-tab="well" data-icon="heart" type="button">Wellbeing</button>
     </nav>
     <div class="dlg-body set-main">
@@ -506,6 +507,7 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
             <h3>Profile</h3>
             <div class="row"><div><span class="lbl">Profile photo</span><small>Shown in the sidebar and menus. Stays on this device.</small></div><div class="photo-actions"><span class="avatar big" id="set-avatar">?</span><button type="button" id="photo-up">Upload</button><button type="button" id="photo-rm" hidden>Remove</button><input type="file" id="photo-file" accept="image/*" hidden></div></div>
             <div class="row"><div><label class="lbl" for="set-name">What should we call you?</label><small>Used in the greeting. Stays on this device.</small></div><input id="set-name" type="text" maxlength="30" placeholder="Your name"></div>
+            <div class="row"><div><label class="lbl" for="set-lang">Language</label><small>Changes the interface and the language the AI replies in.</small></div><select id="set-lang"></select></div>
             <label class="row"><div><span class="lbl">Personalized greetings</span><small>Greet you by name on the home screen.</small></div><input type="checkbox" class="switch" id="set-greet"></label>
         </section>
         <section class="panel" data-panel="look" hidden>
@@ -540,6 +542,11 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
             <div class="row"><div><span class="lbl">Export this chat</span><small>Download the open chat as Markdown.</small></div><button class="btn" id="btn-export" type="button">Export</button></div>
             <div class="row"><div><span class="lbl">Export all chats</span><small>Download every saved chat as one JSON file.</small></div><button class="btn" id="btn-export-all" type="button">Export all</button></div>
             <div class="row"><div><span class="lbl">Delete all chats</span><small>Removes every chat from this device. This cannot be undone.</small></div><button class="btn danger" id="btn-clear" type="button">Delete…</button></div>
+        </section>
+        <section class="panel" data-panel="notif" hidden>
+            <h3>Finished replies</h3>
+            <label class="row"><div><span class="lbl">Notify me when a reply is ready</span><small>Shows a desktop or phone notification when a reply finishes while this tab is in the background. Works while the tab is open; a web page cannot notify you once it is closed.</small></div><input type="checkbox" class="switch" id="set-notif"></label>
+            <label class="row"><div><span class="lbl">Blink the tab icon</span><small>The tab icon flashes cyan, blue and grey (and the title shows a dot) until you come back.</small></div><input type="checkbox" class="switch" id="set-blink"></label>
         </section>
         <section class="panel" data-panel="well" hidden>
             <h3>Time and focus</h3>
@@ -580,6 +587,8 @@ const ago = ts => { const s = Math.round((Date.now() - ts) / 1000); return s < 6
 const FENCE = '```';
 
 const ICONS = {
+    bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     palette: '<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="15.5" cy="10" r="1"/><path d="M12 21c-1.5 0-1.5-2 0-3 1.5-1 3-1 3-2.5S13.5 14 12 14"/>',
     spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16v4M17 18h4"/>',
@@ -828,8 +837,8 @@ const SUGGESTIONS = [
 
 function emptyState() {
     const wrap = el('section', 'empty');
-    const hr = new Date().getHours(), hi = hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
-    wrap.append(el('h2', null, hi + (prefs.greet && prefs.name.trim() ? ', ' + prefs.name.trim() : '') + '. What are we working on?'), el('p', null, 'Ask a question, paste code, or drop in a screenshot and I will read it.'));
+    const hr = new Date().getHours(), hi = T(hr < 5 ? 'g0' : hr < 12 ? 'g1' : hr < 18 ? 'g2' : 'g3');
+    wrap.append(el('h2', null, hi + (prefs.greet && prefs.name.trim() ? ', ' + prefs.name.trim() : '') + '. ' + T('ask')), el('p', null, 'Ask a question, paste code, or drop in a screenshot and I will read it.'));
     const grid = el('div', 'sugg');
     SUGGESTIONS.forEach(s => {
         const b = el('button'); b.type = 'button';
@@ -2215,6 +2224,149 @@ function openSettingsAt(tab, ids) {
     }, 260); // waits for the tab's short loading skeleton
 }
 $('#model-chip').onclick = () => openSettingsAt('ai', prefs.provider === 'puter' ? ['set-provider', 'set-model'] : ['set-provider']);
+
+/* ---------- Round 19: languages, finished-reply notifications, tab-icon blink, more readable file types ---------- */
+const LANGS = 'am|Amharic|አማርኛ;bn|Bangla|বাংলা;bho|Bhojpuri|भोजपुरी;zh-CN|Chinese (Simplified)|中文（简体）;zh-TW|Chinese (Traditional)|中文（繁體）;da|Danish|Dansk;nl|Dutch|Nederlands;en|English|English;fil|Filipino|Filipino;fi|Finnish|Suomi;fr|French|Français;de|German|Deutsch;gu|Gujarati|ગુજરાતી;ha|Hausa|Hausa;hi|Hindi|हिन्दी;id|Indonesian|Indonesia;it|Italian|Italiano;ja|Japanese|日本語;kn|Kannada|ಕನ್ನಡ;ko|Korean|한국어;ml|Malayalam|മലയാളം;mr|Marathi|मराठी;nb|Norwegian Bokmål|Norsk bokmål;pt-BR|Portuguese (Brazil)|Português (Brasil);ru|Russian|Русский;es-419|Spanish (Latin America)|Español (Latinoamérica);es|Spanish (Spain)|Español (España);sw|Swahili|Kiswahili;sv|Swedish|Svenska;ta|Tamil|தமிழ்;te|Telugu|తెలుగు;th|Thai|ไทย;tr|Turkish|Türkçe;uk|Ukrainian|Українська;vi|Vietnamese|Tiếng Việt'.split(';').map(s => { const [code, en, native] = s.split('|'); return { code, en, native }; });
+// Order of strings: new, search, msg, set, g0..g3, ask, profile, look, ai, data, notif, well, ready
+const I18N_KEYS = ['new', 'search', 'msg', 'set', 'g0', 'g1', 'g2', 'g3', 'ask', 'profile', 'look', 'ai', 'data', 'notif', 'well', 'ready'];
+const I18N = {
+    en: ['New chat', 'Search chats', 'Message, or paste or drop a screenshot', 'Settings', 'Still up', 'Good morning', 'Good afternoon', 'Good evening', 'What are we working on?', 'Profile', 'Appearance', 'Your AI', 'Privacy', 'Notifications', 'Wellbeing', 'Your reply is ready.'],
+    es: ['Nuevo chat', 'Buscar chats', 'Escribe un mensaje, o pega o suelta una captura', 'Configuración', 'Aún despierto', 'Buenos días', 'Buenas tardes', 'Buenas noches', '¿En qué trabajamos?', 'Perfil', 'Apariencia', 'Tu IA', 'Privacidad', 'Notificaciones', 'Bienestar', 'Tu respuesta está lista.'],
+    fr: ['Nouveau chat', 'Rechercher des chats', 'Écrivez un message, ou collez ou déposez une capture', 'Paramètres', 'Encore debout', 'Bonjour', 'Bon après-midi', 'Bonsoir', 'Sur quoi travaille-t-on ?', 'Profil', 'Apparence', 'Votre IA', 'Confidentialité', 'Notifications', 'Bien-être', 'Votre réponse est prête.'],
+    de: ['Neuer Chat', 'Chats suchen', 'Nachricht schreiben oder Screenshot einfügen', 'Einstellungen', 'Noch wach', 'Guten Morgen', 'Guten Tag', 'Guten Abend', 'Woran arbeiten wir?', 'Profil', 'Darstellung', 'Deine KI', 'Datenschutz', 'Benachrichtigungen', 'Wohlbefinden', 'Deine Antwort ist fertig.'],
+    pt: ['Novo chat', 'Buscar chats', 'Escreva uma mensagem, ou cole ou solte uma captura', 'Configurações', 'Ainda acordado', 'Bom dia', 'Boa tarde', 'Boa noite', 'No que vamos trabalhar?', 'Perfil', 'Aparência', 'Sua IA', 'Privacidade', 'Notificações', 'Bem-estar', 'Sua resposta está pronta.'],
+    it: ['Nuova chat', 'Cerca chat', 'Scrivi un messaggio, o incolla o trascina uno screenshot', 'Impostazioni', 'Ancora sveglio', 'Buongiorno', 'Buon pomeriggio', 'Buonasera', 'Su cosa lavoriamo?', 'Profilo', 'Aspetto', 'La tua IA', 'Privacy', 'Notifiche', 'Benessere', 'La tua risposta è pronta.'],
+    ja: ['新しいチャット', 'チャットを検索', 'メッセージを入力、またはスクリーンショットを貼り付け', '設定', 'まだ起きていますね', 'おはようございます', 'こんにちは', 'こんばんは', '今日は何をしますか？', 'プロフィール', '外観', 'AI', 'プライバシー', '通知', 'ウェルビーイング', '返信の準備ができました。'],
+    ru: ['Новый чат', 'Поиск чатов', 'Напишите сообщение или вставьте скриншот', 'Настройки', 'Ещё не спите', 'Доброе утро', 'Добрый день', 'Добрый вечер', 'Над чем работаем?', 'Профиль', 'Внешний вид', 'Ваш ИИ', 'Конфиденциальность', 'Уведомления', 'Благополучие', 'Ответ готов.']
+};
+function langBase() { return (prefs.lang || 'en').split('-')[0]; }
+function T(k) { const row = I18N[langBase()] || I18N.en, i = I18N_KEYS.indexOf(k); return row[i] || I18N.en[i]; }
+function setLabel(node, text) {
+    if (!node) return;
+    const tn = [...node.childNodes].filter(n => n.nodeType === 3 && n.nodeValue.trim()).pop();
+    if (tn) tn.nodeValue = text; else node.append(document.createTextNode(text));
+}
+function applyLang() {
+    document.documentElement.lang = prefs.lang || 'en';
+    setLabel($('#new-chat'), T('new'));
+    setLabel($('#open-settings'), T('set'));
+    $('#search').placeholder = T('search'); $('#search').setAttribute('aria-label', T('search'));
+    input.placeholder = T('msg');
+    ['profile', 'look', 'ai', 'data', 'notif', 'well'].forEach(k => setLabel($(`#tabs [data-tab="${k === 'profile' ? 'profile' : k}"]`), T(k)));
+}
+const LANG_SEL = $('#set-lang');
+LANGS.forEach(l => LANG_SEL.append(Object.assign(el('option', null, l.native === l.en ? l.en : `${l.native} (${l.en})`), { value: l.code })));
+LANG_SEL.addEventListener('change', () => {
+    prefs.lang = LANG_SEL.value; savePrefs(); applyLang(); renderThread();
+    toast(I18N[langBase()] ? 'Language changed. The AI will reply in ' + LANGS.find(l => l.code === prefs.lang).en + '.' : 'The AI will reply in ' + LANGS.find(l => l.code === prefs.lang).en + '. The menus for this language are still English.', 4000);
+});
+// the AI answers in the chosen language (any language in the list, even where the menus are not translated yet)
+const _esL = extraSystem;
+extraSystem = function () {
+    const l = LANGS.find(x => x.code === prefs.lang);
+    return [l && l.code !== 'en' ? `Reply in ${l.en} unless the user clearly writes in or asks for another language. Keep code, file names and commands unchanged.` : '', _esL()].filter(Boolean).join('\n\n');
+};
+
+/* Notifications + tab icon blink */
+const ICON_LINK = () => document.querySelector('link[rel="icon"]');
+const BASE_TITLE = document.title;
+function triUri(c) { return "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M6 17 12 6l6 11z' fill='none' stroke='" + c + "' stroke-width='1.4' stroke-linejoin='round'/><g fill='" + c + "'><circle cx='6' cy='17' r='2.6'/><circle cx='12' cy='6' r='2.6'/><circle cx='18' cy='17' r='2.6'/></g></svg>"; }
+const BLINK_COLORS = ['%2322d3ee', '%233b82f6', '%239ca3af']; // cyan, blue, grey
+const ORIGINAL_ICON = ICON_LINK() ? ICON_LINK().getAttribute('href') : '';
+let blinkTimer = null;
+function setFavicon(href) { const old = ICON_LINK(); if (!old) return; const n = old.cloneNode(); n.setAttribute('href', href); old.replaceWith(n); }
+function startBlink() {
+    if (blinkTimer) return;
+    let i = 0;
+    blinkTimer = setInterval(() => { setFavicon(triUri(BLINK_COLORS[i % 3])); document.title = (i % 2 ? '' : '● ') + BASE_TITLE; i++; }, 600);
+}
+function stopBlink() { if (!blinkTimer) return; clearInterval(blinkTimer); blinkTimer = null; setFavicon(ORIGINAL_ICON); document.title = BASE_TITLE; }
+addEventListener('focus', stopBlink);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) stopBlink(); });
+function afterReply() {
+    if (!(document.hidden || !document.hasFocus())) return;
+    if (prefs.blink !== false) startBlink();
+    if (prefs.notif && 'Notification' in window && Notification.permission === 'granted') {
+        try { const n = new Notification('Cluster Sync Engine', { body: T('ready'), tag: 'cse-reply', icon: triUri('%230c7c75') }); n.onclick = () => { window.focus(); n.close(); }; } catch (e) { /* some phones only allow notifications from a service worker */ }
+    }
+}
+const _sbN = setBusy;
+setBusy = function (b) { const was = busy; _sbN(b); if (was && !b) afterReply(); };
+$('#set-notif').addEventListener('change', async () => {
+    const box = $('#set-notif');
+    if (!box.checked) { prefs.notif = false; savePrefs(); toast('Reply notifications off.', 2000); return; }
+    if (!('Notification' in window)) { box.checked = false; toast('This browser does not support notifications.'); return; }
+    let p = Notification.permission;
+    if (p === 'default') p = await Notification.requestPermission();
+    if (p !== 'granted') { box.checked = false; prefs.notif = false; savePrefs(); toast('Notifications are blocked. Allow them from the lock icon in the address bar, then switch this on again.', 6000); return; }
+    prefs.notif = true; savePrefs(); toast('You will get a notification when a reply finishes in the background.', 3000);
+});
+$('#set-blink').addEventListener('change', () => { prefs.blink = $('#set-blink').checked; savePrefs(); if (prefs.blink) { startBlink(); setTimeout(stopBlink, 2400); } else stopBlink(); });
+const _osN = openSettings;
+openSettings = function () {
+    _osN();
+    LANG_SEL.value = prefs.lang || 'en';
+    $('#set-notif').checked = !!prefs.notif && 'Notification' in window && Notification.permission === 'granted';
+    $('#set-blink').checked = prefs.blink !== false;
+};
+
+/* More readable file types: PDF (selectable text), Word, PowerPoint, Excel */
+const xmlText = (x, para) => x.replace(new RegExp(para, 'g'), '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const clip = t => t.length > 40000 ? t.slice(0, 40000) + '\n…[truncated]' : t;
+function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('could not load the PDF reader')); document.head.append(s); }); }
+async function readPdf(f) {
+    if (!window.pdfjsLib) {
+        await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+    let out = '';
+    for (let i = 1; i <= Math.min(pdf.numPages, 60); i++) {
+        const tc = await (await pdf.getPage(i)).getTextContent();
+        out += `--- Page ${i} ---\n` + tc.items.map(x => x.str).join(' ') + '\n';
+        if (out.length > 40000) break;
+    }
+    if (out.replace(/--- Page \d+ ---|\s/g, '').length < 20) throw new Error('no selectable text (a scanned PDF? take a screenshot of the page instead)');
+    return clip(out);
+}
+async function readOffice(f, ext) {
+    if (!window.JSZip) throw new Error('ZIP support failed to load');
+    const z = await JSZip.loadAsync(f), names = Object.keys(z.files), num = (n, re) => +re.exec(n)[1];
+    if (ext === 'docx') { const d = z.file('word/document.xml'); if (!d) throw new Error('not a Word file'); return clip(xmlText(await d.async('string'), '</w:p>')); }
+    if (ext === 'pptx') {
+        const sl = names.filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => num(a, /(\d+)\.xml/) - num(b, /(\d+)\.xml/));
+        let out = ''; for (const n of sl) out += `--- Slide ${num(n, /(\d+)\.xml/)} ---\n` + xmlText(await z.file(n).async('string'), '</a:p>') + '\n';
+        return clip(out);
+    }
+    const ssf = z.file('xl/sharedStrings.xml'), ss = ssf ? [...(await ssf.async('string')).matchAll(/<si>([\s\S]*?)<\/si>/g)].map(x => xmlText(x[1], '$^')) : [];
+    const sheets = names.filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => num(a, /(\d+)\.xml/) - num(b, /(\d+)\.xml/)).slice(0, 3);
+    let out = '';
+    for (const n of sheets) {
+        out += `--- Sheet ${num(n, /(\d+)\.xml/)} ---\n`;
+        const rows = (await z.file(n).async('string')).match(/<row[\s\S]*?<\/row>/g) || [];
+        for (const r of rows.slice(0, 2000)) {
+            out += [...r.matchAll(/<c ([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map(c => {
+                const t = /t="(\w+)"/.exec(c[1]), v = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '');
+                if (t && t[1] === 's' && v) return ss[+v[1]] || '';
+                if (t && t[1] === 'inlineStr') return xmlText(c[2] || '', '$^');
+                return v ? v[1] : '';
+            }).join('\t') + '\n';
+        }
+    }
+    return clip(out);
+}
+const _afR = addFile;
+addFile = async function (f) {
+    const name = f.name || 'file', ext = (/\.([a-z0-9]+)$/i.exec(name) || [])[1]?.toLowerCase();
+    if (['pdf', 'docx', 'pptx', 'xlsx'].includes(ext)) {
+        if (f.size > 15 * 1024 * 1024) throw new Error('too large (limit 15 MB)');
+        const content = ext === 'pdf' ? await readPdf(f) : await readOffice(f, ext);
+        staged.push({ id: uid(), kind: 'text', name, size: fmt(f.size), content });
+        return;
+    }
+    return _afR(f);
+};
+applyLang();
 
 /* ---------- boot ---------- */
 applyTheme();
