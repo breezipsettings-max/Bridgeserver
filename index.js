@@ -279,8 +279,49 @@ function parseChat(body) {
     return {
         messages: kept,
         custom: String(body.system || '').slice(0, 8000).trim(),
-        provider: body.provider === 'cloudflare' ? 'cloudflare' : 'KILO'
+        provider: body.provider === 'cloudflare' ? 'cloudflare' : (FREE[body.provider] ? body.provider : 'KILO')
     };
+}
+
+// ---------- More free AI providers (OpenAI-compatible; each turns on when its key is set on Render) ----------
+const FREE_FIRST_TOKEN_MS = Number(process.env.FREE_FIRST_TOKEN_MS) || 15000;
+const FREE_DEFS = [
+    { id: 'groq', label: 'Groq (Llama)', url: 'https://api.groq.com/openai/v1', key: 'GROQ_API_KEY', model: 'GROQ_MODEL', dflt: 'llama-3.3-70b-versatile' },
+    { id: 'gemini', label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/', key: 'GEMINI_API_KEY', model: 'GEMINI_MODEL', dflt: 'gemini-3.5-flash', vision: true },
+    { id: 'openrouter', label: 'OpenRouter (free)', url: 'https://openrouter.ai/api/v1', key: 'OPENROUTER_API_KEY', model: 'OPENROUTER_MODEL', dflt: 'nvidia/nemotron-3-super-120b-a12b:free' },
+    { id: 'cerebras', label: 'Cerebras', url: 'https://api.cerebras.ai/v1', key: 'CEREBRAS_API_KEY', model: 'CEREBRAS_MODEL', dflt: '' },
+    { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', key: 'NVIDIA_API_KEY', model: 'NVIDIA_MODEL', dflt: '' },
+    { id: 'mistral', label: 'Mistral', url: 'https://api.mistral.ai/v1', key: 'MISTRAL_API_KEY', model: 'MISTRAL_MODEL', dflt: 'mistral-small-latest' }
+];
+const FREE = {};
+for (const d of FREE_DEFS) {
+    const apiKey = process.env[d.key], model = process.env[d.model] || d.dflt;
+    if (apiKey && model) FREE[d.id] = { ...d, modelName: model, client: new OpenAI({ apiKey, baseURL: d.url, maxRetries: 0 }) };
+}
+const labelOf = n => n === 'kilo' ? 'Kilo Auto' : n === 'cloudflare' ? 'Cloudflare' : (FREE[n]?.label || n);
+async function streamFree(p, messages, system, signal, onDelta, onThought) {
+    const vision = !!p.vision && messages.some(m => m.images?.length);
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort();
+    signal.addEventListener('abort', onAbort);
+    let timer = setTimeout(() => ctl.abort(), FREE_FIRST_TOKEN_MS);
+    const gotData = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    try {
+        const stream = await p.client.chat.completions.create({ model: p.modelName, messages: toOpenAI(system, messages, vision), max_tokens: MAX_TOKENS, stream: true }, { signal: ctl.signal });
+        for await (const chunk of stream) {
+            const d = chunk.choices?.[0]?.delta;
+            if (!d) continue;
+            const thought = d.reasoning_content || d.reasoning;
+            if (thought) { gotData(); onThought(thought); }
+            if (d.content) { gotData(); onDelta(d.content); }
+        }
+    } catch (e) {
+        if (!signal.aborted && ctl.signal.aborted) throw new Error(`no answer within ${FREE_FIRST_TOKEN_MS / 1000}s`);
+        throw e;
+    } finally {
+        gotData();
+        signal.removeEventListener('abort', onAbort);
+    }
 }
 
 // ---------- App ----------
@@ -313,6 +354,7 @@ app.get('/api/config', (req, res) => {
         version: siteVersion,
         KILO: !!KILO,
         cloudflare: cf,
+        free: Object.values(FREE).map(f => ({ id: f.id, label: f.label, vision: !!f.vision })),
         vision: !!(KILO && KILO_VISION_MODEL) || cf
     });
 });
@@ -404,7 +446,10 @@ app.post('/api/chat', async (req, res) => {
     const needsVision = !!messages.at(-1).images?.length;
 
     const candidates = [];
+    const freeOK = id => FREE[id] && (!needsVision || FREE[id].vision);
+    if (freeOK(provider)) candidates.push(provider); // the one the visitor picked goes first
     if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL)) candidates.push('kilo');
+    for (const id of Object.keys(FREE)) if (!candidates.includes(id) && freeOK(id)) candidates.push(id); // spare free quotas, tried when one runs out
     if (getAccounts().length) candidates.push('cloudflare');
     if (!candidates.length) {
         return res.status(503).json({
@@ -440,6 +485,7 @@ app.post('/api/chat', async (req, res) => {
             const name = candidates[i];
             try {
                 if (name === 'kilo') await streamKilo(messages, system, ac.signal, onDelta, onThought);
+                else if (FREE[name]) await streamFree(FREE[name], messages, system, ac.signal, onDelta, onThought);
                 else await runCloudflare(messages, system, ac.signal, onDelta, onThought);
                 lastErr = null;
                 break;
@@ -447,7 +493,7 @@ app.post('/api/chat', async (req, res) => {
                 lastErr = e;
                 if (ac.signal.aborted || emitted) break;
                 console.warn(`[${name}] failed: ${e.message}`);
-                if (i < candidates.length - 1) send({ notice: `${name === 'kilo' ? 'Kilo Auto' : 'Cloudflare'} didn't answer (${String(e.message).slice(0, 100)}), so this reply came from ${candidates[i + 1] === 'cloudflare' ? 'Cloudflare' : 'Kilo Auto'} instead.` });
+                if (i < candidates.length - 1) send({ notice: `${labelOf(name)} didn't answer (${String(e.message).slice(0, 100)}), so this reply came from ${candidates[i + 1] === 'cloudflare' ? 'Cloudflare' : 'Kilo Auto'} instead.` });
             }
         }
         if (lastErr && !ac.signal.aborted) throw lastErr;
