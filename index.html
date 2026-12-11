@@ -2303,6 +2303,7 @@ function afterReply() {
 const _sbN = setBusy;
 let spinTimer = null;
 function spinUri(a) { return drawIcon('#14b8a6', a); }
+const spinFrames = [];
 function startSpin() {
     if (spinTimer || blinkTimer || prefs.blink === false || prefs.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         let i = 0;
