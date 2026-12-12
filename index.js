@@ -289,10 +289,7 @@ const FREE_FIRST_TOKEN_MS = Number(process.env.FREE_FIRST_TOKEN_MS) || 15000;
 const FREE_DEFS = [
     { id: 'groq', label: 'Groq (Llama)', url: 'https://api.groq.com/openai/v1', key: 'GROQ_API_KEY', model: 'GROQ_MODEL', dflt: 'llama-3.3-70b-versatile' },
     { id: 'gemini', label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/', key: 'GEMINI_API_KEY', model: 'GEMINI_MODEL', dflt: 'gemini-3.5-flash', vision: true },
-    { id: 'openrouter', label: 'OpenRouter (free)', url: 'https://openrouter.ai/api/v1', key: 'OPENROUTER_API_KEY', model: 'OPENROUTER_MODEL', dflt: 'nvidia/nemotron-3-super-120b-a12b:free' },
-    { id: 'orca', label: 'OrcaRouter (DeepSeek V4.1 Flash)', url: 'https://api.orcarouter.ai/v1', key: 'ORCAROUTER_API_KEY', model: 'ORCAROUTER_MODEL', dflt: 'deepseek/deepseek-v4.1-flash-free', vision: true },
     { id: 'bazaarlink', label: 'BazaarLink (free models)', url: 'https://api.bazaarlink.ai/v1', key: 'BAZAARLINK_API_KEY', model: 'BAZAARLINK_MODEL', dflt: 'deepseek/deepseek-flash-free' },
-    { id: 'modelscope', label: 'ModelScope (DeepSeek, Kimi)', url: 'https://api-inference.modelscope.cn/v1', key: 'MODELSCOPE_API_KEY', model: 'MODELSCOPE_MODEL', dflt: 'deepseek-ai/DeepSeek-V4-Pro' },
     { id: 'cerebras', label: 'Cerebras', url: 'https://api.cerebras.ai/v1', key: 'CEREBRAS_API_KEY', model: 'CEREBRAS_MODEL', dflt: '' },
     { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', key: 'NVIDIA_API_KEY', model: 'NVIDIA_MODEL', dflt: '' },
     { id: 'mistral', label: 'Mistral', url: 'https://api.mistral.ai/v1', key: 'MISTRAL_API_KEY', model: 'MISTRAL_MODEL', dflt: 'mistral-small-latest' }
@@ -374,7 +371,7 @@ app.get('/api/models', async (req, res) => {
     const cached = modelListCache.get(id);
     if (cached && Date.now() - cached.at < 10 * 60 * 1000) return res.json(cached.data);
     let list = [], current = '';
-    // Favourites: set a variable such as MODELSCOPE_MODELS, GROQ_MODELS or CF_MODELS to a comma list. They show first in the Model row.
+    // Favourites: set a variable such as GROQ_MODELS, GEMINI_MODELS or CF_MODELS to a comma list. They show first in the Model row.
     const pinEnv = id === 'cloudflare' ? 'CF_MODELS' : ((FREE[id] && FREE[id].key) || 'NONE_API_KEY').replace(/_API_KEY$/, '') + '_MODELS';
     const pinned = String(process.env[pinEnv] || '').split(/[,\n]/).map(x => x.trim()).filter(n => /^[\w.:@\/+-]{1,200}$/.test(n)).slice(0, 30);
     try {
