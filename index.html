@@ -4385,6 +4385,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-v', d: '12 Dec 2026', t: 'Accounts and cloud backup', items: ['Settings > Privacy > Account: sign in with your email. You get a link (and sometimes a code) by email, no password.', 'Back up chats to my account: copies your chats and settings to your account, now or automatically. Restore them on another device, or delete your cloud data any time.', 'This is a one-way backup: this device stays the main copy, and chats are not merged live between devices. Locked chats, incognito chats, the PIN, pictures and file contents are never sent.'] },
         { v: '2026-12-12-u', d: '12 Dec 2026', t: 'Phone fit and empty replies', items: ['Phones: the page is no longer wider than the screen. The top bar, messages, code blocks and the message box now stay inside it, so you do not need to zoom out.', 'The page now reads your real screen size (small phone, phone, tablet) and tightens the buttons on narrow screens so Web, Think and the model name are shown in full.', 'Fixed: after the AI ran Python, the model sometimes sent back an empty reply. The page now asks again once or twice with a shorter result before showing an error.'] },
         { v: '2026-12-12-t', d: '12 Dec 2026', t: 'Python agent, internet and tasks', items: ['Python: the AI can now run a short program by itself, read the real output and carry on (Settings > Your AI > Let the AI run Python by itself). Each run shows as a small Python card in the chat.', 'Internet from Python: web.search, web.research, web.read, web.json and web.save. The AI is told to use them for current facts and to give the addresses it used.', 'Better Python: the last value prints like a notebook, charts are saved even when the program calls plt.show(), 30 seconds per run, more libraries (SciPy, scikit-learn, SymPy, seaborn, PDF reading and more), and text files you attach are available to the program in the folder in/.', 'Progress panel: the AI\'s task list (done, doing, still to do) is saved with the chat. Click a task to change it, or clear the list.', 'New Outputs list in the panel: files Python made, with download buttons while the page stays open.', 'Used in this session now also counts Python runs and files made. The panel updates by itself again (it used to lose the Progress box on the first refresh).'] },
         { v: '2026-12-12-s', d: '12 Dec 2026', t: 'Voice spectrum', items: ['Live voice chat: the round orb is now a set of curved lines that move up and down, and the headset button shows the same moving lines while voice chat is on.', 'The lines rise when you speak, move lively while the AI speaks, and calm down while it thinks.'] },
@@ -5475,6 +5476,173 @@ extraSystem = function () {
         + 'html[data-screen="xs"] .thread{padding-left:12px;padding-right:12px}html[data-screen="xs"] .top .icon-btn{min-width:30px;width:30px}html[data-screen="xs"] .usage{display:none}';
     document.head.appendChild(st);
     fitScreen();
+}
+
+/* ----- Round 52: accounts and cloud backup (Supabase). Sign in with an email link or code, back chats up to your account, restore them on another device. ONE-WAY BACKUP: this device stays the master copy. The URL and publishable key below are public by design; the data is protected by row level security (user_id = auth.uid()). Never put the secret / service_role key in this file. ----- */
+{
+    const SB_URL = 'https://vucxfwymozunhetbqvmg.supabase.co';
+    const SB_KEY = 'sb_publishable_IZVFIee-gqYXyiiV7Q1xQQ_zMqb-YL3';
+    const SES_KEY = 'cse.sb.session', SYN_KEY = 'cse.sb.synced';
+    const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+    const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+    let ses = lsGet(SES_KEY, null);
+    const signedIn = () => !!(ses && ses.access_token && ses.user);
+    const errText = j => (j && (j.msg || j.message || j.error_description || j.error)) || '';
+
+    async function raw(path, opt, token) {
+        const h = Object.assign({ apikey: SB_KEY, 'Content-Type': 'application/json' }, (opt && opt.headers) || {});
+        h.Authorization = 'Bearer ' + (token || SB_KEY);
+        const r = await fetch(SB_URL + path, Object.assign({}, opt, { headers: h }));
+        let j = null; const t = await r.text(); try { j = t ? JSON.parse(t) : null; } catch (e) {}
+        if (!r.ok) { const e = new Error(errText(j) || ('Request failed (' + r.status + ').')); e.status = r.status; throw e; }
+        return j;
+    }
+    function keep(j) {
+        if (!j || !j.access_token) throw new Error('The sign-in answer had no session.');
+        ses = { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at || (Math.floor(Date.now() / 1000) + (j.expires_in || 3600)), user: j.user || (ses && ses.user) };
+        lsSet(SES_KEY, ses); return ses;
+    }
+    async function token() {   // a valid access token, refreshed when it is about to run out
+        if (!signedIn()) throw new Error('Sign in first.');
+        if (ses.expires_at - 60 > Date.now() / 1000) return ses.access_token;
+        try { keep(await raw('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: ses.refresh_token }) })); }
+        catch (e) { if (e.status === 400 || e.status === 401) { ses = null; try { localStorage.removeItem(SES_KEY); } catch (x) {} paint(); } throw new Error('Your sign-in ran out. Sign in again.'); }
+        return ses.access_token;
+    }
+    async function api(path, opt) { return raw(path, opt, await token()); }
+
+    // ---- coming back from the email link: the address ends with #access_token=...
+    async function fromHash() {
+        const h = location.hash || '';
+        if (!/^#(access_token|error)=/.test(h) && !/^#.*[&](access_token|error_code)=/.test(h)) return;
+        const p = new URLSearchParams(h.slice(1));
+        try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+        if (p.get('error')) { toast(tt('Sign-in failed') + ': ' + (p.get('error_description') || p.get('error')).replace(/\+/g, ' '), 7000); return; }
+        try {
+            const at = p.get('access_token');
+            const user = await raw('/auth/v1/user', {}, at);
+            keep({ access_token: at, refresh_token: p.get('refresh_token'), expires_in: +p.get('expires_in') || 3600, user });
+            toast(tt('Signed in as') + ' ' + user.email, 4000); paint();
+        } catch (e) { toast(tt('Sign-in failed') + ': ' + e.message, 7000); }
+    }
+
+    // ---- what goes to the cloud (never the PIN, locked chats, incognito chats, picture data or file contents)
+    const slim = c => ({ id: c.id, title: c.title, updated: c.updated, starred: c.starred, archived: c.archived, folder: c.folder, gemId: c.gemId, charId: c.charId, projectId: c.projectId, messages: (c.messages || []).filter(m => !m.tool).map(m => Object.assign({}, m, m.attachments ? { attachments: m.attachments.map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size })) } : {})) });
+    const cloudChats = () => chats.filter(c => !c.incognito && !c.locked && c.messages && c.messages.length);
+    const cloudPrefs = () => { const p = Object.assign({}, prefs); delete p.pin; delete p.wnSeen; return p; };
+    const synced = () => lsGet(SYN_KEY, {});
+    let working = false;
+    async function backup(all, quiet) {
+        if (working || !signedIn()) return 0; working = true; paint();
+        try {
+            const done = synced(), rows = []; let skipped = 0;
+            cloudChats().forEach(c => {
+                if (!all && done[c.id] === c.updated) return;
+                const d = slim(c); if (JSON.stringify(d).length > 900000) { skipped++; return; }
+                rows.push({ kind: 'chat', id: c.id, data: d, updated_at: new Date(c.updated || Date.now()).toISOString() });
+            });
+            rows.push({ kind: 'prefs', id: 'main', data: cloudPrefs(), updated_at: new Date().toISOString() });
+            for (let i = 0; i < rows.length;) {   // send in small batches so one request never gets huge
+                let n = 0, size = 0; while (i + n < rows.length && n < 20 && size < 1500000) { size += JSON.stringify(rows[i + n].data).length; n++; }
+                await api('/rest/v1/user_data?on_conflict=user_id,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + n)) });
+                rows.slice(i, i + n).forEach(r => { if (r.kind === 'chat') done[r.id] = r.data.updated; });
+                i += n;
+            }
+            lsSet(SYN_KEY, done); prefs.cloudAt = Date.now(); savePrefs();
+            if (!quiet) toast(tt('Backed up') + ' ' + (rows.length - 1) + ' ' + tt('chats to your account.') + (skipped ? ' ' + skipped + ' ' + tt('were too large and were skipped.') : ''), 4000);
+            return rows.length - 1;
+        } catch (e) { if (!quiet) toast(tt('Backup failed') + ': ' + e.message, 6000); return -1; }
+        finally { working = false; paint(); }
+    }
+    async function restore() {
+        if (working) return; working = true; paint();
+        try {
+            const rows = await api('/rest/v1/user_data?select=kind,id,data,updated_at&order=updated_at.desc&limit=1000');
+            const cc = rows.filter(r => r.kind === 'chat' && r.data && Array.isArray(r.data.messages)), pr = rows.find(r => r.kind === 'prefs');
+            working = false; paint();
+            if (!cc.length && !pr) { toast(tt('Nothing is saved in your account yet.'), 4000); return; }
+            if (!confirm(tt('Restore') + ' ' + cc.length + ' ' + tt('chats and your settings from your account? Your current chats stay; chats that are newer in your account replace the same chat here. Your settings will be replaced.'))) return;
+            const have = new Map(chats.map(c => [c.id, c]));
+            cc.forEach(r => { const c = r.data; if (c.id && (!have.has(c.id) || (c.updated || 0) > (have.get(c.id).updated || 0))) have.set(c.id, c); });
+            try {
+                localStorage.setItem(CHAT_KEY, JSON.stringify([...have.values()]));
+                if (pr) localStorage.setItem(PREF_KEY, JSON.stringify(Object.assign({}, prefs, pr.data, prefs.pin ? { pin: prefs.pin } : {})));
+            } catch (e) { toast(tt('Not enough browser storage to restore.')); return; }
+            toast(tt('Restored. Reloading...'), 1500); setTimeout(() => location.reload(), 1200);
+        } catch (e) { toast(tt('Restore failed') + ': ' + e.message, 6000); }
+        finally { working = false; paint(); }
+    }
+    async function wipe() {
+        if (!confirm(tt('Delete everything saved in your account? Chats on this device are not touched. This cannot be undone.'))) return;
+        working = true; paint();
+        try { await api('/rest/v1/user_data?user_id=eq.' + encodeURIComponent(ses.user.id), { method: 'DELETE', headers: { Prefer: 'return=minimal' } }); lsSet(SYN_KEY, {}); toast(tt('Your cloud data was deleted.'), 4000); }
+        catch (e) { toast(tt('Delete failed') + ': ' + e.message, 6000); }
+        finally { working = false; paint(); }
+    }
+    async function signOut() {
+        try { await api('/auth/v1/logout?scope=local', { method: 'POST' }); } catch (e) {}
+        ses = null; try { localStorage.removeItem(SES_KEY); localStorage.removeItem(SYN_KEY); } catch (e) {}
+        toast(tt('Signed out.')); paint();
+    }
+    let sentTo = '';
+    async function sendLink(email) {
+        email = (email || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast(tt('Type a real email address.')); return; }
+        try { await raw('/auth/v1/otp?redirect_to=' + encodeURIComponent(location.origin + '/'), { method: 'POST', body: JSON.stringify({ email, create_user: true }) }); sentTo = email; toast(tt('Check your email for the sign-in link.'), 6000); paint(); }
+        catch (e) { toast(tt('Could not send') + ': ' + e.message, 7000); }
+    }
+    async function useCode(code) {
+        code = (code || '').replace(/\s+/g, ''); if (!/^\d{6,10}$/.test(code)) { toast(tt('Type the code from the email.')); return; }
+        try { const j = await raw('/auth/v1/verify', { method: 'POST', body: JSON.stringify({ type: 'email', email: sentTo, token: code }) }); keep(j); toast(tt('Signed in as') + ' ' + j.user.email, 4000); sentTo = ''; paint(); }
+        catch (e) { toast(tt('Sign-in failed') + ': ' + e.message, 6000); }
+    }
+
+    // ---- settings rows (Settings > Privacy, under Restore from backup)
+    const st = document.createElement('style');
+    st.textContent = '.acct-in{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.acct-in input{min-width:0;width:200px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);color:var(--ink);font:inherit}';
+    document.head.appendChild(st);
+    const rr = $('#btn-restore').closest('.row');
+    rr.insertAdjacentHTML('afterend',
+        '<div class="row" id="acct-row"><div><span class="lbl">Account</span><small id="acct-sub"></small></div><span class="acct-in" id="acct-ctl"></span></div>' +
+        '<div class="row" id="cloud-row"><div><span class="lbl">Back up chats to my account</span><small id="cloud-sub">Copies your chats and settings to your account so you can restore them on another device. This device stays the main copy. Locked chats, incognito chats, the PIN, pictures and file contents are not sent.</small></div><span class="acct-in"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="switch" id="cloud-auto"> <span>Auto</span></label><button class="btn" id="cloud-now" type="button">Back up now</button></span></div>' +
+        '<div class="row" id="cloud-row2"><div><span class="lbl">Restore from my account</span><small>Adds your saved chats to this device and replaces its settings.</small></div><span class="acct-in"><button class="btn" id="cloud-restore" type="button">Restore</button><button class="btn" id="cloud-wipe" type="button">Delete cloud data</button></span></div>');
+    function paint() {
+        const ctl = $('#acct-ctl'); if (!ctl) return;
+        const on = signedIn();
+        $('#cloud-row').hidden = !on; $('#cloud-row2').hidden = !on;
+        $('#acct-sub').textContent = on ? tt('Signed in as') + ' ' + ses.user.email : (sentTo ? tt('Link sent to') + ' ' + sentTo + '. ' + tt('Open it on this device, or type the code if the email has one.') : tt('Sign in with your email to back up your chats. You get a link by email, no password.'));
+        ctl.textContent = '';
+        if (on) { const b = el('button', 'btn', tt('Sign out')); b.type = 'button'; b.onclick = signOut; ctl.append(b); }
+        else if (sentTo) {
+            const i = el('input'); i.placeholder = tt('Code from the email'); i.inputMode = 'numeric'; i.autocomplete = 'one-time-code';
+            const go = el('button', 'btn', tt('Use code')); go.type = 'button'; go.onclick = () => useCode(i.value);
+            const re = el('button', 'btn', tt('Use another email')); re.type = 'button'; re.onclick = () => { sentTo = ''; paint(); };
+            i.onkeydown = e => { if (e.key === 'Enter') go.click(); };
+            ctl.append(i, go, re);
+        } else {
+            const i = el('input'); i.type = 'email'; i.placeholder = tt('you@example.com'); i.autocomplete = 'email';
+            const go = el('button', 'btn', tt('Send link')); go.type = 'button'; go.onclick = () => sendLink(i.value);
+            i.onkeydown = e => { if (e.key === 'Enter') go.click(); };
+            ctl.append(i, go);
+        }
+        const ca = $('#cloud-auto'); if (ca) ca.checked = !!prefs.cloudAuto;
+        $('#cloud-now').disabled = working; $('#cloud-restore').disabled = working; $('#cloud-wipe').disabled = working;
+        $('#cloud-sub').textContent = tt('Copies your chats and settings to your account so you can restore them on another device. This device stays the main copy. Locked chats, incognito chats, the PIN, pictures and file contents are not sent.') + (prefs.cloudAt ? ' ' + tt('Last backup') + ': ' + fmtAt(prefs.cloudAt) + '.' : '');
+    }
+    $('#cloud-auto').onchange = e => { prefs.cloudAuto = e.target.checked; savePrefs(); if (prefs.cloudAuto) backup(false, false); };
+    $('#cloud-now').onclick = () => backup(true, false);
+    $('#cloud-restore').onclick = restore;
+    $('#cloud-wipe').onclick = wipe;
+
+    // ---- automatic backup: 30 s after the chats change, never while a reply is being written
+    const _sc52 = saveChats; let autoT = 0;
+    saveChats = function () {
+        const r = _sc52.apply(this, arguments);
+        if (prefs.cloudAuto && signedIn()) { clearTimeout(autoT); autoT = setTimeout(function tick() { if (busy || working) { autoT = setTimeout(tick, 15000); return; } backup(false, true); }, 30000); }
+        return r;
+    };
+    paint(); fromHash();
+    window.addEventListener('hashchange', fromHash);
 }
 
 /* ---------- boot ---------- */
