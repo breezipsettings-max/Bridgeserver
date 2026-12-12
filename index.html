@@ -783,7 +783,7 @@ function renderList() {
     tg.lastChild.textContent = showArchived ? 'Back to chats' : tf('Archived chats ({0})', nArch);
     const sl = document.querySelector('.side-label'); if (sl && !sl.dataset.k) { sl.dataset.k = '1'; }
     const items = [...chats].filter(c => !c.incognito && !!c.archived === showArchived).sort((a, b) => (!!b.starred - !!a.starred) || b.updated - a.updated)
-        .filter(c => !q || c.title.toLowerCase().includes(q) || (c.folder || '').toLowerCase().includes(q) || c.messages.some(m => (m.text || '').toLowerCase().includes(q)));
+        .filter(c => !q || (!isMasked(c) && (c.title.toLowerCase().includes(q) || (c.folder || '').toLowerCase().includes(q) || c.messages.some(m => (m.text || '').toLowerCase().includes(q)))));
     if (!items.length) { listEl.append(el('p', 'empty-list', q ? 'No chats match.' : showArchived ? 'No archived chats.' : 'Your chats will show up here.')); return; }
     const anyStar = items.some(c => c.starred), staticLabel = document.querySelector('.side-label');
 
@@ -795,7 +795,7 @@ function renderList() {
 
         if (!showArchived && anyStar && !c.starred && (i === 0 || items[i - 1].starred)) listEl.append(el('div', 'side-label', 'Recents'));
 
-        const row = el('div', 'chat-item' + (c.id === activeId ? ' active' : ''));
+        const row = el('div', 'chat-item' + (c.id === activeId ? ' active' : '')); row.dataset.id = c.id;
         const open = el('button', 'chat-open', titleOf(c));
         if (c.folder) { const tag = el('span', 'folder-tag', c.folder); tag.title = 'Show chats in ' + c.folder; tag.onclick = e => { e.stopPropagation(); $('#search').value = c.folder; renderList(); }; open.prepend(tag); }
         open.type = 'button';
@@ -1794,7 +1794,7 @@ function readAloud(m, btn) {
     speakingBtn = btn; btn.classList.add('on');
     parts.forEach((p, i) => {
         const u = new SpeechSynthesisUtterance(p);
-        u.lang = navigator.language || 'en-US';
+        u.lang = voiceLang();
         u.onerror = done; if (i === parts.length - 1) u.onend = done;
         ss.speak(u);
     });
@@ -1940,7 +1940,7 @@ const PERSONA_TEXT = {
 };
 const THINK_TEXT = 'Think mode: work through the problem carefully step by step before answering, check any maths or logic, then give a clear final answer.';
 const _esP = extraSystem;
-extraSystem = function () { return [PERSONA_TEXT[prefs.persona] || '', prefs.think ? THINK_TEXT : '', _esP()].filter(Boolean).join('\n\n'); };
+extraSystem = function () { return [PERSONA_TEXT[prefs.persona] || '', prefs.think ? (THINK_LEVELS[prefs.effort] || THINK_TEXT) : '', _esP()].filter(Boolean).join('\n\n'); };
 const _osP = openSettings;
 openSettings = function () { _osP(); $('#set-persona').value = prefs.persona || ''; $('#set-follow').checked = !!prefs.follow; };
 $('#set-persona').addEventListener('change', () => { prefs.persona = $('#set-persona').value; savePrefs(); });
@@ -3148,6 +3148,442 @@ openSettings = function () { _osMdl(); syncModelRow(); };
 const _mlMdl = modelLabel;
 modelLabel = function () { const b = _mlMdl(), m = modelFor(prefs.provider); return m && prefs.provider !== 'puter' ? b.replace(/ \(.*\)$/, '') + ' · ' + m.split('/').pop() : b; };
 refreshChip();
+
+/* ---------- Round 29: thinking effort, import memory and chats, PIN-locked chats, monthly recap, session usage ---------- */
+{ const st = document.createElement('style'); st.textContent = [
+    '.eff-pop{position:fixed;z-index:70;width:240px;padding:6px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--shadow)}',
+    '.eff-pop[hidden]{display:none}',
+    '.eff-pop button{display:block;width:100%;text-align:left;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--ink)}',
+    '.eff-pop button:hover,.eff-pop button.on{background:color-mix(in srgb,var(--accent) 16%,transparent)}',
+    '.eff-pop b{display:block;font-size:14px;font-weight:600}.eff-pop small{color:var(--muted,inherit);opacity:.75;font-size:12.5px}',
+    '.chat-item.locked .chat-open{opacity:.8}',
+    '.lock-screen{display:grid;place-items:center;text-align:center;gap:12px;padding:60px 20px;max-width:420px;margin:0 auto}',
+    '.lock-screen svg{width:34px;height:34px;color:var(--accent)}',
+    '.pin-in{width:100%;box-sizing:border-box;margin:6px 0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg);color:var(--ink);font-size:18px;letter-spacing:.3em;text-align:center}',
+    '.pin-err{min-height:1.2em;margin:4px 0 0;color:var(--danger);font-size:13px}',
+    '.pin-note{margin:2px 0 8px;font-size:13px;opacity:.8}',
+    '.pin-foot{gap:8px;flex-wrap:wrap}.pin-foot .grow{margin-right:auto}',
+    '.r29-body{padding:8px 20px 6px;font-size:14px}.r29-body textarea{width:100%;box-sizing:border-box;min-height:130px;padding:10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg);color:var(--ink);font:inherit}',
+    '.r29-body p{margin:6px 0}.r29-body input[type=number]{width:80px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}',
+    '.rc-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}',
+    '.rc-grid div{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md)}',
+    '.rc-grid b{display:block;font-size:22px;font-family:var(--serif)}.rc-grid small{opacity:.75}',
+    '.act-sess{margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);font-size:13px}',
+    '.act-sess b{display:block;margin-bottom:6px}.act-sess div{display:flex;justify-content:space-between;gap:10px;padding:2px 0}'
+].join(''); document.head.append(st); }
+
+// small dialog helper: returns { dlg, body, foot }
+function r29Dlg(title) {
+    const d = document.createElement('dialog');
+    d.innerHTML = '<div class="dlg-head"><h2></h2><button class="icon-btn" type="button" aria-label="Close"></button></div><div class="r29-body"></div><div class="dlg-foot pin-foot"></div>';
+    d.querySelector('h2').textContent = title;
+    const x = d.querySelector('.icon-btn'); x.innerHTML = icon('close'); x.onclick = () => d.close();
+    d.addEventListener('close', () => setTimeout(() => d.remove(), 50));
+    document.body.append(d);
+    return { dlg: d, body: d.querySelector('.r29-body'), foot: d.querySelector('.dlg-foot') };
+}
+const r29Btn = (label, cls, fn) => { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; return b; };
+const LOCK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+/* ----- 1. Thinking effort: Off / Light / Deep (replaces the on/off Think toggle) ----- */
+const THINK_LEVELS = {
+    light: 'Think a little first: quickly check your reasoning and any numbers, then give a clear, direct answer.',
+    deep: 'Deep thinking mode: work through the problem carefully step by step, consider other possibilities, check any maths or logic twice, then give a clear final answer. Take your time.'
+};
+if (!prefs.effort) prefs.effort = prefs.think ? 'light' : 'off';
+prefs.think = prefs.effort !== 'off'; savePrefs();
+const EFF_LABEL = { off: 'Off', light: 'Light', deep: 'Deep' };
+function paintEffort() {
+    const on = prefs.effort !== 'off';
+    thinkBtn.classList.toggle('on', on); thinkBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    thinkBtn.textContent = on ? 'Think · ' + EFF_LABEL[prefs.effort] : 'Think';
+    thinkBtn.title = 'Think effort: ' + EFF_LABEL[prefs.effort] + '. Click to change.';
+    effPop.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === prefs.effort));
+}
+const effPop = el('div', 'eff-pop'); effPop.hidden = true; effPop.setAttribute('role', 'menu');
+[['off', 'Off', 'Normal answers. Fastest.'], ['light', 'Light', 'A quick check before answering.'], ['deep', 'Deep', 'Step by step. Slower and uses more of your daily quota.']].forEach(([v, t, s]) => {
+    const b = el('button'); b.type = 'button'; b.dataset.v = v; b.setAttribute('role', 'menuitemradio');
+    b.append(el('b', null, t), el('small', null, s));
+    b.onclick = () => {
+        prefs.effort = v; prefs.think = v !== 'off'; savePrefs(); effPop.hidden = true; paintEffort();
+        toast(v === 'off' ? 'Think is off.' : 'Think: ' + EFF_LABEL[v] + '. This is an instruction to the AI, not a separate setting on the server.', 2600);
+    };
+    effPop.append(b);
+});
+document.body.append(effPop);
+thinkBtn.onclick = e => {
+    e.stopPropagation();
+    if (!effPop.hidden) { effPop.hidden = true; return; }
+    const r = thinkBtn.getBoundingClientRect();
+    effPop.style.left = Math.max(8, Math.min(r.left, innerWidth - 250)) + 'px';
+    effPop.style.bottom = (innerHeight - r.top + 8) + 'px';
+    effPop.hidden = false;
+};
+document.addEventListener('click', e => { if (!effPop.hidden && !effPop.contains(e.target)) effPop.hidden = true; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !effPop.hidden) { effPop.hidden = true; thinkBtn.focus(); } });
+paintEffort();
+
+/* ----- 2. Import memory and chats from ChatGPT or Claude (parsers are pure so they can be tested) ----- */
+// <parsers>
+function parseMemLines(txt, existing) {
+    const have = new Set((existing || []).map(s => s.toLowerCase()));
+    const out = [];
+    String(txt || '').split(/\r?\n/).forEach(l => {
+        let s = l.trim();
+        s = s.replace(/^(?:[-*\u2022\u2013]|\d+[.)])\s+/, '').replace(/^\[?\d{4}-\d{2}-\d{2}[^\]\s]*\]?\s*[-:\u2013]?\s*/, '').replace(/[*_`#]+/g, '').trim();
+        if (s.length < 4 || s.length > 300) return;
+        if (/:$/.test(s) || /^(here is|here are|here's|sure|of course|certainly|below|these are|memories)\b/i.test(s)) return;
+        const k = s.toLowerCase();
+        if (have.has(k)) return;
+        have.add(k); out.push(s);
+    });
+    return out;
+}
+function parseChatExport(data) {
+    const list = Array.isArray(data) ? data : (data && Array.isArray(data.conversations) ? data.conversations : null);
+    if (!list) return { source: '', chats: [] };
+    const MAXM = 20000, chats = [];
+    let source = '';
+    list.forEach(cv => {
+        if (!cv || typeof cv !== 'object') return;
+        let msgs = [], title = '', id = '', t0 = 0, t1 = 0;
+        if (cv.mapping && typeof cv.mapping === 'object') { // ChatGPT conversations.json
+            source = source || 'ChatGPT'; id = cv.conversation_id || cv.id || ''; title = cv.title || '';
+            t0 = (cv.create_time || 0) * 1000; t1 = (cv.update_time || cv.create_time || 0) * 1000;
+            const path = []; let node = cv.current_node, guard = 0;
+            if (!node) { // no current_node: follow the first child from the root
+                const root = Object.keys(cv.mapping).find(k => !cv.mapping[k].parent);
+                node = root; while (node && guard++ < 20000) { path.push(node); const ch = cv.mapping[node].children; node = ch && ch[ch.length - 1]; }
+            } else { while (node && cv.mapping[node] && guard++ < 20000) { path.push(node); node = cv.mapping[node].parent; } path.reverse(); }
+            path.forEach(k => {
+                const m = cv.mapping[k] && cv.mapping[k].message; if (!m || !m.author) return;
+                const role = m.author.role; if (role !== 'user' && role !== 'assistant') return;
+                const c = m.content || {}; if (c.content_type && !/^(text|multimodal_text)$/.test(c.content_type)) return;
+                const text = (c.parts || []).filter(p => typeof p === 'string').join('\n').trim(); if (!text) return;
+                msgs.push({ role, text: text.slice(0, MAXM), ts: (m.create_time || 0) * 1000 });
+            });
+        } else if (Array.isArray(cv.chat_messages)) { // Claude conversations.json
+            source = source || 'Claude'; id = cv.uuid || ''; title = cv.name || '';
+            t0 = Date.parse(cv.created_at) || 0; t1 = Date.parse(cv.updated_at) || t0;
+            cv.chat_messages.forEach(m => {
+                const role = m.sender === 'human' ? 'user' : m.sender === 'assistant' ? 'assistant' : ''; if (!role) return;
+                let text = typeof m.text === 'string' ? m.text : '';
+                if (!text.trim() && Array.isArray(m.content)) text = m.content.filter(p => p && p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n');
+                text = text.trim(); if (!text) return;
+                msgs.push({ role, text: text.slice(0, MAXM), ts: Date.parse(m.created_at) || 0 });
+            });
+        } else return;
+        if (msgs.length < 2) return;
+        chats.push({ id: 'imp_' + (id || Math.random().toString(36).slice(2, 10)), title: String(title || msgs[0].text.slice(0, 40)).slice(0, 60), updated: t1 || msgs[msgs.length - 1].ts || Date.now(), created: t0, msgs });
+    });
+    chats.sort((a, b) => b.updated - a.updated);
+    return { source, chats };
+}
+// </parsers>
+
+function openMemImport() {
+    const { dlg, body, foot } = r29Dlg('Import memory from another AI');
+    body.append(el('p', null, 'In ChatGPT, Claude or another assistant, ask: “List everything you remember about me, one fact per line.” Paste the answer here, or load a .txt file.'));
+    const ta = el('textarea'); ta.placeholder = 'One fact per line'; body.append(ta);
+    const info = el('p', null, ''); body.append(info);
+    const file = el('input'); file.type = 'file'; file.accept = '.txt,.md,text/plain'; file.hidden = true; body.append(file);
+    file.onchange = async () => { const f = file.files[0]; if (f) { ta.value = (await f.text()).slice(0, 60000); upd(); } };
+    let found = [];
+    const add = r29Btn('Add to memory', 'primary', () => {
+        const cur = memList(); let total = cur.join('\n').length; const keep = [];
+        found.forEach(s => { if (total + s.length + 1 <= 1500) { keep.push(s); total += s.length + 1; } });
+        if (!keep.length) { toast('Nothing added: the memory box holds about 1,500 characters and is full.'); return; }
+        prefs.memory = [...cur, ...keep].join('\n'); savePrefs(); syncMemBox();
+        toast('Added ' + keep.length + (keep.length < found.length ? ' (the rest did not fit in the 1,500-character memory box)' : '') + ' to memory.', 4000);
+        dlg.close();
+    });
+    add.disabled = true;
+    function upd() {
+        found = parseMemLines(ta.value, memList());
+        info.textContent = found.length ? found.length + ' new fact' + (found.length === 1 ? '' : 's') + ' found. The AI will see them in every chat, so remove anything private first.' : (ta.value.trim() ? 'No new facts found in that text.' : '');
+        add.disabled = !found.length;
+    }
+    ta.addEventListener('input', upd);
+    foot.append(r29Btn('Load .txt file', '', () => file.click()), el('span', 'grow'), r29Btn('Cancel', '', () => dlg.close()), add);
+    dlg.showModal(); ta.focus();
+}
+
+function openChatImport() {
+    const { dlg, body, foot } = r29Dlg('Import chats from ChatGPT or Claude');
+    body.append(el('p', null, 'Export your data from ChatGPT (Settings > Data controls > Export) or Claude (Settings > Privacy > Export data). Unzip it and choose the file called conversations.json.'));
+    const info = el('p', null, ''), pick = el('p'), n = el('input'); n.type = 'number'; n.min = '1'; n.value = '25';
+    pick.append(document.createTextNode('Import the latest '), n, document.createTextNode(' chats'));
+    pick.hidden = true; body.append(info, pick);
+    const file = el('input'); file.type = 'file'; file.accept = '.json,application/json'; file.hidden = true; body.append(file);
+    let parsed = null;
+    const go = r29Btn('Import', 'primary', () => {
+        const k = Math.max(1, Math.min(parsed.chats.length, parseInt(n.value, 10) || 1));
+        const have = new Set(chats.map(c => c.id)); let added = 0, chars = 0;
+        parsed.chats.slice(0, k).forEach(c => {
+            if (have.has(c.id)) return;
+            const size = c.msgs.reduce((a, m) => a + m.text.length, 0); if (chars + size > 1500000) return; chars += size;
+            chats.push({ id: c.id, title: c.title, updated: c.updated, imported: parsed.source, messages: c.msgs.map(m => ({ id: uid(), role: m.role, text: m.text, thought: '', ts: m.ts || c.updated, attachments: [] })) });
+            chats[chats.length - 1].messages.forEach(m => bootIds.add(m.id)); // imported messages are not 'this session'
+            added++;
+        });
+        saveChats(); renderList(); dlg.close();
+        toast(added ? 'Imported ' + added + ' chat' + (added === 1 ? '' : 's') + ' from ' + parsed.source + '. Pictures and files are not included.' : 'Nothing new to import (already imported, or too large).', 5000);
+    });
+    go.disabled = true;
+    file.onchange = async () => {
+        const f = file.files[0]; if (!f) return;
+        if (f.size > 150e6) { info.textContent = 'That file is very large. Please pick a smaller export.'; return; }
+        try { parsed = parseChatExport(JSON.parse(await f.text())); } catch (e) { parsed = null; }
+        if (!parsed || !parsed.chats.length) { info.textContent = 'No chats found. Make sure it is conversations.json from a ChatGPT or Claude export.'; pick.hidden = true; go.disabled = true; return; }
+        const msgs = parsed.chats.reduce((a, c) => a + c.msgs.length, 0);
+        info.textContent = 'Found ' + parsed.chats.length + ' chats (' + msgs + ' messages) from ' + parsed.source + '. Browser storage is limited, so import only what you need; your newest chats come first.';
+        n.value = String(Math.min(25, parsed.chats.length)); n.max = String(parsed.chats.length); pick.hidden = false; go.disabled = false;
+    };
+    foot.append(r29Btn('Choose file…', '', () => file.click()), el('span', 'grow'), r29Btn('Cancel', '', () => dlg.close()), go);
+    dlg.showModal();
+}
+
+/* ----- 3. PIN-locked chats (light protection: hides chats in the app, does not encrypt browser storage) ----- */
+var vaultOpen = false;   // var on purpose: renderList can run before this block does
+function isMasked(c) { return !!(c && c.locked && !vaultOpen); }
+const _toL = titleOf;
+titleOf = function (c) { return isMasked(c) ? tt('Locked chat') : _toL(c); };
+const hexOf = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+async function pinHash(pin, saltHex) {
+    const salt = Uint8Array.from(saltHex.match(/../g).map(h => parseInt(h, 16)));
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    return hexOf(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, k, 256));
+}
+let pinFails = 0, pinWait = 0;
+// opts: { title, note, confirmField, check(pin, pin2) -> error string or '', extra: {label, fn} }
+function pinDialog(opts) {
+    return new Promise(res => {
+        const { dlg, body, foot } = r29Dlg(opts.title);
+        dlg.querySelector('.icon-btn').remove();
+        const note = el('p', 'pin-note', opts.note || ''); body.append(note);
+        const a = el('input', 'pin-in'); a.type = 'password'; a.inputMode = 'numeric'; a.autocomplete = 'off'; a.maxLength = 12; a.placeholder = opts.confirmField ? 'New PIN' : 'PIN'; a.setAttribute('aria-label', a.placeholder);
+        body.append(a);
+        let b = null;
+        if (opts.confirmField) { b = el('input', 'pin-in'); b.type = 'password'; b.inputMode = 'numeric'; b.autocomplete = 'off'; b.maxLength = 12; b.placeholder = 'Repeat PIN'; b.setAttribute('aria-label', 'Repeat PIN'); body.append(b); }
+        const err = el('p', 'pin-err'); err.setAttribute('role', 'alert'); body.append(err);
+        let done = false;
+        const finish = v => { if (done) return; done = true; dlg.close(); res(v); };
+        const ok = r29Btn(opts.okLabel || 'OK', 'primary', async () => {
+            ok.disabled = true;
+            const m = await opts.check(a.value, b ? b.value : '');
+            ok.disabled = false;
+            if (m) { err.textContent = m; a.select(); return; }
+            finish(a.value);
+        });
+        const cancel = r29Btn('Cancel', '', () => finish(null));
+        if (opts.extra) foot.append(r29Btn(opts.extra.label, 'danger', () => { finish(null); opts.extra.fn(); }));
+        foot.append(el('span', 'grow'), cancel, ok);
+        dlg.addEventListener('cancel', () => finish(null));
+        dlg.addEventListener('close', () => finish(null));
+        dlg.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok.click(); } });
+        dlg.showModal(); a.focus();
+    });
+}
+const hasCrypto = () => !!(window.crypto && crypto.subtle);
+async function setPin() {
+    if (!hasCrypto()) { toast('PIN lock needs a secure (https) page.'); return false; }
+    const pin = await pinDialog({
+        title: 'Set a PIN', okLabel: 'Save PIN', confirmField: true,
+        note: 'Choose 4 to 12 digits. Locked chats are hidden in this app until you enter it. This is light protection: chats stay readable in your browser’s storage for anyone who knows how to look.',
+        check: (p, q) => !/^\d{4,12}$/.test(p) ? 'Use 4 to 12 digits.' : p !== q ? 'The two PINs do not match.' : ''
+    });
+    if (!pin) return false;
+    const salt = hexOf(crypto.getRandomValues(new Uint8Array(16)));
+    prefs.pin = { s: salt, h: await pinHash(pin, salt) }; savePrefs();
+    toast('PIN saved.', 2200); return true;
+}
+async function askPin(title, note, extra) {
+    if (!prefs.pin) return true;
+    if (!hasCrypto()) { toast('PIN lock needs a secure (https) page.'); return false; }
+    const r = await pinDialog({
+        title: title || 'Enter your PIN', note, extra, okLabel: 'Unlock',
+        check: async p => {
+            const wait = Math.ceil((pinWait - Date.now()) / 1000);
+            if (wait > 0) return 'Too many tries. Wait ' + wait + ' s.';
+            if (await pinHash(p, prefs.pin.s) === prefs.pin.h) { pinFails = 0; return ''; }
+            if (++pinFails >= 5) { pinWait = Date.now() + 30000; pinFails = 0; return 'Wrong PIN. Wait 30 s before trying again.'; }
+            return 'Wrong PIN.';
+        }
+    });
+    return r !== null;
+}
+function forgotPin() {
+    if (!confirm('Forgot your PIN? There is no recovery. This deletes ALL locked chats and removes the PIN. Your other chats stay. Continue?')) return;
+    chats = chats.filter(c => !c.locked); delete prefs.pin; vaultOpen = false;
+    if (activeId && !chats.some(c => c.id === activeId)) activeId = null;
+    savePrefs(); saveChats(); renderList(); renderThread(); toast('Locked chats deleted and the PIN removed.', 4000);
+}
+const unlockAsk = () => askPin('Unlock chats', 'Enter your PIN to open locked chats.', { label: 'Forgot PIN?', fn: forgotPin }).then(ok => { if (ok) openVault(); return ok; });
+function openVault() { vaultOpen = true; renderList(); renderThread(); }
+function relock() {
+    if (!vaultOpen) return;
+    if (busy) { setTimeout(relock, 3000); return; }
+    vaultOpen = false; renderList(); renderThread();
+}
+async function toggleLock(c) {
+    if (c.locked) {
+        if (!vaultOpen && !(await unlockAsk())) return;
+        delete c.locked; saveChats(); renderList(); renderThread(); toast('Chat unlocked.', 1800); return;
+    }
+    if (busy && c.id === activeId) { toast('Wait for the reply to finish before locking this chat.'); return; }
+    if (!prefs.pin && !(await setPin())) return;
+    c.locked = true; vaultOpen = false; saveChats(); renderList(); renderThread();
+    toast('Chat locked. Enter your PIN to open it again.', 3000);
+}
+const _rlL = renderList;
+renderList = function () {
+    _rlL();
+    listEl.querySelectorAll('.chat-item[data-id]').forEach(row => {
+        const c = chats.find(x => x.id === row.dataset.id); if (!c) return;
+        const acts = row.querySelector('.chat-actions'); if (!acts) return;
+        if (isMasked(c)) { row.classList.add('locked'); row.querySelector('.folder-tag')?.remove(); acts.replaceChildren(); }
+        else if (c.locked) row.classList.add('locked');
+        const lk = el('button', 'icon-btn' + (c.locked ? ' on' : '')); lk.type = 'button'; lk.innerHTML = LOCK_SVG;
+        lk.title = c.locked ? 'Unlock this chat' : 'Lock this chat with a PIN'; lk.setAttribute('aria-label', lk.title);
+        lk.onclick = ev => { ev.stopPropagation(); toggleLock(c); };
+        acts.prepend(lk);
+        if (c.locked) { const o = row.querySelector('.chat-open'); if (o && !o.querySelector('.lk-mark')) { const m = el('span', 'lk-mark'); m.innerHTML = LOCK_SVG; m.style.cssText = 'display:inline-flex;vertical-align:-3px;margin-right:6px'; o.prepend(m); } }
+    });
+};
+const _scL = selectChat;
+selectChat = function (id) {
+    const c = chats.find(x => x.id === id);
+    if (c && isMasked(c)) { if (busy) { toast('Wait for the reply to finish, or stop it first.'); return; } unlockAsk().then(ok => { if (ok) _scL(id); }); return; }
+    _scL(id);
+};
+const _rtL = renderThread;
+renderThread = function () {
+    const c = activeChat();
+    if (isMasked(c)) {
+        thread.replaceChildren();
+        const w = el('section', 'lock-screen'); w.innerHTML = LOCK_SVG.replace(/width="16" height="16"/, 'width="34" height="34"');
+        const b = r29Btn('Unlock', 'primary', unlockAsk);
+        w.append(el('h2', null, 'This chat is locked'), el('p', null, 'Enter your PIN to read it.'), b);
+        thread.append(w); paintTitle(); input.disabled = true; return;
+    }
+    input.disabled = false; _rtL();
+};
+const _sendL = send;
+send = function () { if (isMasked(activeChat())) { unlockAsk(); return; } return _sendL.apply(this, arguments); };
+sendBtn.onclick = send;
+document.addEventListener('click', e => { // no sharing or exporting a chat that is still locked
+    if (isMasked(activeChat()) && e.target.closest('#share-btn, #btn-export')) { e.stopPropagation(); e.preventDefault(); toast('Unlock this chat first.'); }
+}, true);
+{ let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+      if (document.hidden) hiddenAt = Date.now();
+      else { if (vaultOpen && hiddenAt && Date.now() - hiddenAt > 60000) relock(); hiddenAt = 0; }
+  });
+}
+
+/* ----- 4. Monthly recap (local numbers only; nothing is sent anywhere unless you press send) ----- */
+// <recap>
+function recapStats(chatList, y, mo) {
+    const from = new Date(y, mo, 1).getTime(), to = new Date(y, mo + 1, 1).getTime();
+    const s = { sent: 0, got: 0, wordsOut: 0, wordsIn: 0, files: 0, searches: 0, chats: 0, days: new Set(), dow: [0, 0, 0, 0, 0, 0, 0], via: {}, longest: null, streak: 0 };
+    chatList.forEach(c => {
+        let n = 0;
+        (c.messages || []).forEach(m => {
+            if (!m.ts || m.ts < from || m.ts >= to || m.greeting) return;
+            n++; const d = new Date(m.ts); s.days.add(d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate());
+            const w = (m.text || '').trim().split(/\s+/).filter(Boolean).length;
+            if (m.role === 'user') { s.sent++; s.wordsOut += w; s.dow[d.getDay()]++; s.files += (m.attachments || []).length; }
+            else { s.got++; s.wordsIn += w; if (m.via) s.via[m.via] = (s.via[m.via] || 0) + 1; if (m.sources && m.sources.length) s.searches++; }
+        });
+        if (n) { s.chats++; if (!s.longest || n > s.longest.n) s.longest = { n, c }; }
+    });
+    const days = [...s.days].map(k => { const [a, b, c] = k.split('-').map(Number); return Math.round(new Date(a, b, c).getTime() / 864e5); }).sort((a, b) => a - b);
+    let run = 0, best = 0; days.forEach((d, i) => { run = i && d - days[i - 1] === 1 ? run + 1 : 1; best = Math.max(best, run); }); s.streak = best;
+    return s;
+}
+// </recap>
+function openRecap() {
+    const { dlg, body, foot } = r29Dlg('Monthly recap');
+    const now = new Date(), sel = el('select'); sel.setAttribute('aria-label', 'Month');
+    for (let i = 0; i < 6; i++) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const o = el('option', null, d.toLocaleDateString([], { month: 'long', year: 'numeric' })); o.value = d.getFullYear() + '-' + d.getMonth(); sel.append(o); }
+    const grid = el('div', 'rc-grid'), more = el('p'); body.append(sel, grid, more);
+    let last = null, label = '';
+    const cell = (v, l) => { const d = el('div'); d.append(el('b', null, String(v)), el('small', null, l)); return d; };
+    function paint() {
+        const [y, mo] = sel.value.split('-').map(Number); label = sel.selectedOptions[0].textContent;
+        const s = last = recapStats(chats.filter(c => !c.incognito), y, mo);
+        grid.replaceChildren(cell(s.sent, 'messages you sent'), cell(s.got, 'replies you got'), cell(s.chats, 'chats you used'), cell(s.days.size, 'days you chatted'),
+            cell(s.wordsOut.toLocaleString(), 'words you wrote'), cell(s.wordsIn.toLocaleString(), 'words you read'), cell(s.streak, 'longest daily streak'), cell(s.files, 'files attached'));
+        const names = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'], top = s.dow.indexOf(Math.max(...s.dow));
+        const via = Object.entries(s.via).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => k + ' (' + v + ')').join(', ');
+        const bits = [];
+        if (s.sent) bits.push('You chat most on ' + names[top] + '.');
+        if (s.longest && !isMasked(s.longest.c)) bits.push('Longest chat: “' + titleOf(s.longest.c) + '” (' + s.longest.n + ' messages).');
+        if (s.searches) bits.push('Web searches with sources: ' + s.searches + '.');
+        if (via) bits.push('Answered by: ' + via + '.');
+        more.textContent = s.sent ? bits.join(' ') : 'No messages found for this month. Only chats saved on this device are counted, and older messages may lack dates.';
+    }
+    sel.onchange = paint; paint();
+    const ask = r29Btn('Ask the AI to write my recap', 'primary', () => {
+        if (!last || !last.sent) { toast('Nothing to recap for that month.'); return; }
+        const s = last;
+        input.value = 'Here are my chat stats for ' + label + ': I sent ' + s.sent + ' messages across ' + s.chats + ' chats on ' + s.days.size + ' different days (longest streak ' + s.streak + ' days), wrote about ' + s.wordsOut + ' words and read about ' + s.wordsIn + '. Write me a short, friendly recap of my month with the AI based only on these numbers, then ask me one reflective question about how I used it. Do not guess what the chats were about.';
+        autosize(); dlg.close(); input.focus();
+    });
+    foot.append(el('span', 'grow'), r29Btn('Close', '', () => dlg.close()), ask);
+    dlg.showModal();
+}
+
+/* ----- 5. "Used in this session" in the Activity panel (counts only what happened since this page was opened) ----- */
+const bootIds = new Set(chats.flatMap(c => c.messages.map(m => m.id)));
+const sessT0 = Date.now();
+function sessionUsage() {
+    let sent = 0, got = 0, cIn = 0, cOut = 0, thinkC = 0;
+    chats.forEach(c => c.messages.forEach(m => {
+        if (bootIds.has(m.id) || m.greeting) return;
+        if (m.role === 'user') { sent++; cIn += (m.text || '').length; } else { got++; cOut += (m.text || '').length; thinkC += (m.thought || '').length; }
+    }));
+    return { sent, got, tIn: Math.round(cIn / 4), tOut: Math.round(cOut / 4), tThink: Math.round(thinkC / 4), mins: Math.max(1, Math.round((Date.now() - sessT0) / 60000)) };
+}
+const _raS = renderAct;
+renderAct = function (force) {
+    _raS(force);
+    if (act.hidden) return;
+    const body = $('#act-body'); if (!body) return;
+    body.querySelector('#act-sess')?.remove();
+    const u = sessionUsage(), box = el('div', 'act-sess'); box.id = 'act-sess';
+    box.append(el('b', null, 'Used in this session'));
+    [['Open for', u.mins + ' min'], ['Messages sent', u.sent], ['Replies received', u.got], ['Your text (est.)', '~' + fmtNum(u.tIn) + ' tokens'], ['Replies (est.)', '~' + fmtNum(u.tOut) + ' tokens'], u.tThink ? ['Reasoning (est.)', '~' + fmtNum(u.tThink) + ' tokens'] : null].filter(Boolean).forEach(([k, v]) => { const r = el('div'); r.append(el('span', null, k), el('span', null, String(v))); box.append(r); });
+    box.append(el('small', null, 'Estimates from text length. Your daily free quota is counted by each provider, not here.'));
+    body.append(box);
+};
+
+/* ----- 6. Settings rows ----- */
+{
+    const mr = $('#set-memory').closest('.row');
+    mr.insertAdjacentHTML('afterend', '<div class="row"><div><span class="lbl">Import memory</span><small>Bring what ChatGPT, Claude or another AI remembers about you.</small></div><button class="btn" id="btn-imp-mem" type="button">Import</button></div>');
+    $('#btn-imp-mem').onclick = openMemImport;
+    const rr = $('#btn-restore').closest('.row');
+    rr.insertAdjacentHTML('afterend',
+        '<div class="row"><div><span class="lbl">Import chats</span><small>Read conversations.json from a ChatGPT or Claude data export.</small></div><button class="btn" id="btn-imp-chats" type="button">Import</button></div>' +
+        '<div class="row"><div><span class="lbl">Chat lock (PIN)</span><small id="pin-sub"></small></div><span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn" id="btn-pin" type="button"></button><button class="btn" id="btn-pin-rm" type="button">Remove PIN</button><button class="btn" id="btn-lock-now" type="button">Lock now</button></span></div>' +
+        '<div class="row"><div><span class="lbl">Monthly recap</span><small>Numbers about your month, worked out on this device.</small></div><button class="btn" id="btn-recap" type="button">Open</button></div>');
+    $('#btn-imp-chats').onclick = openChatImport;
+    $('#btn-recap').onclick = openRecap;
+    const paintPin = () => {
+        const has = !!prefs.pin, n = chats.filter(c => c.locked).length;
+        $('#btn-pin').textContent = has ? 'Change PIN' : 'Set PIN'; $('#btn-pin-rm').hidden = !has; $('#btn-lock-now').hidden = !has;
+        $('#pin-sub').textContent = has ? 'PIN is set. ' + n + ' locked chat' + (n === 1 ? '' : 's') + '. Lock a chat with the padlock in the sidebar. Chats also re-lock a minute after you leave the tab.' : 'Hide chats behind a PIN. Use the padlock next to a chat in the sidebar.';
+    };
+    $('#btn-pin').onclick = async () => { if (prefs.pin && !(await askPin('Enter your current PIN'))) return; if (await setPin()) paintPin(); };
+    $('#btn-pin-rm').onclick = async () => {
+        if (!(await askPin('Remove the PIN', 'Enter your PIN. Locked chats become normal chats.'))) return;
+        chats.forEach(c => { delete c.locked; }); delete prefs.pin; vaultOpen = false; savePrefs(); saveChats(); renderList(); renderThread(); paintPin(); toast('PIN removed. All chats are unlocked.', 3000);
+    };
+    $('#btn-lock-now').onclick = () => { relock(); toast('Locked.', 1500); };
+    const _osR = openSettings; openSettings = function () { _osR(); paintPin(); };
+    paintPin();
+}
 
 /* ---------- boot ---------- */
 applyTheme();
