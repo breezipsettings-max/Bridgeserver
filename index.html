@@ -3599,6 +3599,43 @@ renderAct = function (force) {
     paintPin();
 }
 
+/* ---------- Round 30: "Enjoying? Share with a friend!" ---------- */
+{
+    const st = document.createElement('style');
+    st.textContent = '.share-ask{position:fixed;right:16px;bottom:110px;z-index:65;width:min(320px,calc(100vw - 32px));padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}.share-ask[hidden]{display:none}.share-ask b{display:block;font-size:15px;margin-bottom:4px}.share-ask p{margin:0 0 10px;font-size:13.5px;opacity:.8}.share-ask .sa-row{display:flex;gap:8px;justify-content:flex-end}';
+    document.head.append(st);
+    const SHARE = { title: 'Cluster Sync Engine AI', text: 'Try this free AI chat site: several models, memory, voice, file reading and private chats.' };
+    const shareUrl = () => location.origin + '/';
+    async function shareSite() {
+        try {
+            if (navigator.share) { await navigator.share({ ...SHARE, url: shareUrl() }); return true; }
+            await navigator.clipboard.writeText(SHARE.text + ' ' + shareUrl()); toast('Link copied. Paste it to a friend!', 3500); return true;
+        } catch (e) { return false; } // closed the share sheet, or clipboard blocked
+    }
+    const card = el('div', 'share-ask'); card.hidden = true; card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', 'Share with a friend');
+    card.append(el('b', null, 'Enjoying it? Share with a friend!'), el('p', null, 'Send them the link to Cluster Sync Engine AI. It is free to try.'));
+    const row = el('div', 'sa-row');
+    const later = r29Btn('Not now', '', () => { card.hidden = true; prefs.shareLater = (prefs.shareLater || 0) + 1; prefs.shareAt = prefs.replyCount || 0; savePrefs(); });
+    const go = r29Btn('Share', 'primary', async () => { card.hidden = true; if (await shareSite()) { prefs.shareDone = true; savePrefs(); } });
+    row.append(later, go); card.append(row); document.body.append(card);
+    let shownThisSession = false;
+    const _sbS = setBusy;
+    setBusy = function (b) {
+        const was = busy; _sbS(b);
+        if (!(was && !b)) return;
+        const c = activeChat(), last = c && c.messages[c.messages.length - 1];
+        if (!last || last.role !== 'assistant' || !last.text || c.incognito) return;
+        prefs.replyCount = (prefs.replyCount || 0) + 1; savePrefs();
+        const need = (prefs.shareAt || 0) + (prefs.shareLater ? 25 : 6);
+        if (!prefs.shareDone && (prefs.shareLater || 0) < 2 && !shownThisSession && prefs.replyCount >= need) {
+            shownThisSession = true; setTimeout(() => { if (!busy) card.hidden = false; }, 1500);
+        }
+    };
+    const nr = $('#set-name').closest('.row');
+    nr.insertAdjacentHTML('afterend', '<div class="row"><div><span class="lbl">Share with a friend</span><small>Send the link to this site to someone you know.</small></div><button class="btn" id="btn-share-site" type="button">Share</button></div>');
+    $('#btn-share-site').onclick = async () => { if (await shareSite()) { prefs.shareDone = true; savePrefs(); } };
+}
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
