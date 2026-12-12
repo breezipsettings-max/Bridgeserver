@@ -3636,6 +3636,82 @@ renderAct = function (force) {
     $('#btn-share-site').onclick = async () => { if (await shareSite()) { prefs.shareDone = true; savePrefs(); } };
 }
 
+/* ----- Round 31: Claude-style "Progress" list (only things this app really tracks) ----- */
+{
+    const st = document.createElement('style');
+    st.textContent = '.act-prog{border:1px solid var(--line);border-radius:var(--r-md);padding:10px 12px;font-size:13px}.act-prog>b{display:block;font-size:14px}.act-prog>small.sub{display:block;color:var(--muted);margin:2px 0 8px}.prog-row{display:grid;grid-template-columns:22px 1fr;gap:8px;padding:5px 0;align-items:start}.prog-row i{font-style:normal;text-align:center}.prog-row span{min-width:0;overflow-wrap:anywhere}.prog-row em{display:block;font-style:normal;color:var(--muted);font-size:12px}';
+    document.head.appendChild(st);
+}
+function progressItems() {
+    const files = [], models = {}; let searches = 0, replies = 0;
+    chats.forEach(c => c.messages.forEach(m => {
+        if (bootIds.has(m.id) || m.greeting) return;
+        if (m.role === 'user') (m.attachments || []).forEach(a => { if (a && a.name) files.push(a.name); });
+        else { replies++; if (m.via) models[m.via] = (models[m.via] || 0) + 1; if (m.sources && m.sources.length) searches++; }
+    }));
+    const rows = [];
+    if (files.length) rows.push(['📎', tt('Uploads'), files.slice(0, 2).join(', ') + (files.length > 2 ? ' +' + (files.length - 2) : '')]);
+    if (searches) rows.push(['🔍', tt('Web search'), searches + (searches === 1 ? ' ' + tt('reply used the web') : ' ' + tt('replies used the web'))]);
+    const mk = Object.entries(models).sort((a, b) => b[1] - a[1]);
+    if (mk.length) rows.push(['🤖', tt('Models'), mk.slice(0, 3).map(([k, v]) => k + ' ×' + v).join(', ')]);
+    try { const g = curGem(); if (g && g.name) rows.push(['💎', tt('Gem'), g.name]); } catch (e) {}
+    try { const ch = curChar(); if (ch && ch.name) rows.push(['🎭', tt('Character'), ch.name]); } catch (e) {}
+    if (prefs.web) rows.push(['🌐', tt('Web access'), tt('on')]);
+    if (prefs.memory) rows.push(['🧠', tt('Memory'), tt('on')]);
+    return rows;
+}
+const _raP = renderAct;
+renderAct = function (force) {
+    _raP(force);
+    if (act.hidden) return;
+    const body = $('#act-body'); if (!body) return;
+    body.querySelector('#act-prog')?.remove();
+    const rows = progressItems(), box = el('div', 'act-prog'); box.id = 'act-prog';
+    box.append(el('b', null, tt('Progress')), el('small', 'sub', tt('Used in this session')));
+    if (!rows.length) box.append(el('small', null, tt('Nothing yet. Files, web searches and models you use will show up here.')));
+    rows.forEach(([ic, k, v]) => { const r = el('div', 'prog-row'); r.append(el('i', null, ic)); const s = el('span'); s.append(document.createTextNode(k)); s.append(el('em', null, String(v))); r.append(s); box.append(r); });
+    const old = body.querySelector('#act-sess'); if (old) body.insertBefore(box, old); else body.append(box);
+};
+
+/* ----- Round 31b: AI-written step list in "Progress" (only when the AI chooses to write one) ----- */
+const PROG_RE = /<progress>([\s\S]*?)<\/progress>/gi;
+const _rmP = renderMarkdown;
+renderMarkdown = function (node, text, final) {
+    let t = String(text || '').replace(PROG_RE, '');
+    t = t.replace(/<progress>[\s\S]*$/i, '').replace(/<progres?s?$/i, '').replace(/<$/, '');
+    return _rmP(node, t.replace(/\n{3,}/g, '\n\n').trim(), final);
+};
+function progressSteps() {
+    const c = activeChat(); if (!c) return [];
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+        const m = c.messages[i]; if (m.role === 'user') continue;
+        const all = [...String(m.text || '').matchAll(PROG_RE)]; if (!all.length) continue;
+        return all[all.length - 1][1].split('\n').map(l => l.trim()).map(l => { const x = l.match(/^[-*]?\s*\[( |x|~)\]\s*(.+)$/i); return x ? { s: x[1].toLowerCase() === 'x' ? 'done' : x[1] === '~' ? 'run' : 'todo', t: x[2] } : null; }).filter(Boolean).slice(0, 8);
+    }
+    return [];
+}
+{
+    const st = document.createElement('style');
+    st.textContent = '.prog-steps{margin:6px 0 10px;padding-left:2px}.prog-step{display:grid;grid-template-columns:16px 1fr;gap:8px;padding:4px 0;position:relative}.prog-step:not(:last-child):before{content:"";position:absolute;left:4px;top:16px;bottom:-4px;width:1px;background:var(--line)}.prog-dot{width:9px;height:9px;border-radius:50%;margin-top:5px;border:1.5px solid var(--line);background:var(--bg)}.prog-step.done .prog-dot{background:var(--accent);border-color:var(--accent)}.prog-step.run .prog-dot{border-color:var(--accent);background:var(--accent);animation:actp 1s infinite}.prog-step.todo{color:var(--muted)}.prog-step.done{color:var(--muted);text-decoration:line-through}';
+    document.head.appendChild(st);
+}
+const _esPr = extraSystem;
+extraSystem = function () {
+    const s = 'Progress panel: the app shows a step list in a side panel, but ONLY if you write one. For a task with 3 or more real steps (research, building something, a multi-part answer), put a block at the very end of your reply, exactly like this: <progress>\n[x] finished step\n[~] step you are on\n[ ] step still to do\n</progress>  Use 2 to 6 short steps. Mark everything [x] when you are done. Do not write it for casual chat or short answers. The app hides the block from the reader.';
+    return [s, _esPr()].filter(Boolean).join('\n\n');
+};
+const _raQ = renderAct;
+renderAct = function (force) {
+    _raQ(force);
+    if (act.hidden) return;
+    const box = $('#act-prog'); if (!box) return;
+    box.querySelector('.prog-steps')?.remove();
+    const steps = progressSteps(); if (!steps.length) return;
+    const list = el('div', 'prog-steps');
+    steps.forEach(s => { const r = el('div', 'prog-step ' + s.s); r.append(el('i', 'prog-dot'), el('span', null, s.t)); list.append(r); });
+    box.querySelector('small.sub').before(list);
+};
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
