@@ -1599,7 +1599,8 @@ function exportChat() {
         if (m.role === 'user') {
             md += `**You:** ${m.text || ''}\n\n`;
             (m.attachments || []).forEach(a => { md += `_Attached: ${a.name}_\n\n`; });
-        } else if (m.text) md += `**Assistant:**\n\n${m.text}\n\n---\n\n`;
+        } else if (m.tool) md += `**Python output:**\n\n${FENCE}\n${m.toolOut || ''}\n${FENCE}\n\n`;
+        else if (m.text) md += `**Assistant:**\n\n${m.text}\n\n---\n\n`;
     });
     const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
     const a = el('a'); a.href = url; a.download = (c.title.replace(/[^a-z0-9]+/gi, '_').toLowerCase() || 'chat') + '.md';
@@ -2498,7 +2499,7 @@ $('#incog-btn').before(shareBtn);
 shareBtn.onclick = async () => {
     const c = activeChat();
     if (!c || !c.messages.some(m => m.text)) { toast('Nothing to share yet. Send a message first.'); return; }
-    const msgs = c.messages.filter(m => m.text).map(m => { const o = { id: m.id, role: m.role, text: m.text + (m.attachments?.length ? '\n\n[Attached: ' + m.attachments.map(a => a.name).join(', ') + ']' : '') }; if (m.thought) o.thought = m.thought; return o; });
+    const msgs = c.messages.filter(m => m.text && !m.tool).map(m => { const o = { id: m.id, role: m.role, text: m.text + (m.attachments?.length ? '\n\n[Attached: ' + m.attachments.map(a => a.name).join(', ') + ']' : '') }; if (m.thought) o.thought = m.thought; return o; });
     let link;
     try { link = location.origin + location.pathname + '#share=' + await packChat({ v: 1, t: c.title, m: msgs }); } catch (e) { toast('Could not make a link: ' + e.message); return; }
     if (link.length > 100000) { toast('This chat is too long for a link. Use Settings > Privacy > Export this chat instead.', 7000); return; }
@@ -2766,7 +2767,7 @@ actBtn.onclick = () => { act.hidden = !act.hidden; renderAct(true); };
 $('#act-x').onclick = () => { act.hidden = true; };
 const _sbA = setBusy;
 setBusy = function (b) { const was = busy; _sbA(b); if (b && !was) actRun = { t0: Date.now() }; if (!b && was && actRun) actRun.end = Date.now(); };
-setInterval(renderAct, 300);
+setInterval(() => renderAct(), 300);
 applyLang();
 
 /* ---------- Round 23 (Character.AI round): Characters, your persona, rewind to here ---------- */
@@ -3647,7 +3648,7 @@ function recapStats(chatList, y, mo) {
     chatList.forEach(c => {
         let n = 0;
         (c.messages || []).forEach(m => {
-            if (!m.ts || m.ts < from || m.ts >= to || m.greeting) return;
+            if (!m.ts || m.ts < from || m.ts >= to || m.greeting || m.tool) return;
             n++; const d = new Date(m.ts); s.days.add(d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate());
             const w = (m.text || '').trim().split(/\s+/).filter(Boolean).length;
             if (m.role === 'user') { s.sent++; s.wordsOut += w; s.dow[d.getDay()]++; s.files += (m.attachments || []).length; }
@@ -3698,7 +3699,7 @@ const sessT0 = Date.now();
 function sessionUsage() {
     let sent = 0, got = 0, cIn = 0, cOut = 0, thinkC = 0;
     chats.forEach(c => c.messages.forEach(m => {
-        if (bootIds.has(m.id) || m.greeting) return;
+        if (bootIds.has(m.id) || m.greeting || m.tool) return;
         if (m.role === 'user') { sent++; cIn += (m.text || '').length; } else { got++; cOut += (m.text || '').length; thinkC += (m.thought || '').length; }
     }));
     return { sent, got, tIn: Math.round(cIn / 4), tOut: Math.round(cOut / 4), tThink: Math.round(thinkC / 4), mins: Math.max(1, Math.round((Date.now() - sessT0) / 60000)) };
@@ -3789,7 +3790,7 @@ renderAct = function (force) {
 function progressItems() {
     const files = [], models = {}; let searches = 0, replies = 0;
     chats.forEach(c => c.messages.forEach(m => {
-        if (bootIds.has(m.id) || m.greeting) return;
+        if (bootIds.has(m.id) || m.greeting || m.tool) return;
         if (m.role === 'user') (m.attachments || []).forEach(a => { if (a && a.name) files.push(a.name); });
         else { replies++; if (m.via) models[m.via] = (models[m.via] || 0) + 1; if (m.sources && m.sources.length) searches++; }
     }));
@@ -3841,7 +3842,7 @@ function progressSteps() {
 }
 const _esPr = extraSystem;
 extraSystem = function () {
-    const s = 'Progress panel: the app shows a step list in a side panel, but ONLY if you write one. For a task with 3 or more real steps (research, building something, a multi-part answer), put a block at the very end of your reply, exactly like this: <progress>\n[x] finished step\n[~] step you are on\n[ ] step still to do\n</progress>  Use 2 to 6 short steps. Mark everything [x] when you are done. Do not write it for casual chat or short answers. The app hides the block from the reader.';
+    const s = 'Progress panel: the app shows a task list in a side panel and keeps it, but ONLY if you write one. For a task with 3 or more real steps (research, building something, a multi-part answer), put a block at the very end of your reply, exactly like this: <progress>\n[x] finished step\n[~] step you are on\n[ ] step still to do\n</progress>  Use 2 to 8 short steps (what is done, what you are on, what is still to do). The app SAVES your latest list with the chat, so send the WHOLE list each time with updated marks, add steps when you find new work, and when the user asks you to add or remember a task or to-do put it in the list as [ ]. Mark everything [x] when you are done. Do not write it for casual chat or short answers. The app hides the block from the reader.';
     return [s, _esPr()].filter(Boolean).join('\n\n');
 };
 const _raQ = renderAct;
@@ -4378,6 +4379,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-t', d: '12 Dec 2026', t: 'Python agent, internet and tasks', items: ['Python: the AI can now run a short program by itself, read the real output and carry on (Settings > Your AI > Let the AI run Python by itself). Each run shows as a small Python card in the chat.', 'Internet from Python: web.search, web.research, web.read, web.json and web.save. The AI is told to use them for current facts and to give the addresses it used.', 'Better Python: the last value prints like a notebook, charts are saved even when the program calls plt.show(), 30 seconds per run, more libraries (SciPy, scikit-learn, SymPy, seaborn, PDF reading and more), and text files you attach are available to the program in the folder in/.', 'Progress panel: the AI\'s task list (done, doing, still to do) is saved with the chat. Click a task to change it, or clear the list.', 'New Outputs list in the panel: files Python made, with download buttons while the page stays open.', 'Used in this session now also counts Python runs and files made. The panel updates by itself again (it used to lose the Progress box on the first refresh).'] },
         { v: '2026-12-12-s', d: '12 Dec 2026', t: 'Voice spectrum', items: ['Live voice chat: the round orb is now a set of curved lines that move up and down, and the headset button shows the same moving lines while voice chat is on.', 'The lines rise when you speak, move lively while the AI speaks, and calm down while it thinks.'] },
         { v: '2026-12-12-r', d: '12 Dec 2026', t: 'Kids mode', items: ['Kids mode: Settings > Profile > Kids mode turns the app into a child\'s version, with bigger, friendlier screens and simple starter ideas.', 'The AI follows child-safety rules: simple words, no adult topics, no personal data, and "ask a grown-up".', 'Admin, share links, incognito, Characters, Gems, Projects, files, web search and import are hidden for the child.', 'A parent PIN is needed to open Settings or to leave Kids mode (the Parent button at the top).'] },
         { v: '2026-12-12-q', d: '12 Dec 2026', t: 'Live voice chat', items: ['Live voice chat: the headset button opens a voice panel. You speak, and the reply is read aloud sentence by sentence while it is still being written.', 'Interrupt: tap Interrupt, or turn on Interrupt by speaking in Settings (headphones recommended) to talk over the reply.', 'Voice replies: in voice chat the AI answers in short spoken sentences with no lists or code.'] },
@@ -4769,10 +4771,27 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
     Object.assign(RU_X, { 'Reply speed': 'Скорость ответа', 'Natural': 'Обычная', 'Quick': 'Быстрая', 'Instant': 'Мгновенная' });
 }
 
+/* ----- Round 50 shared state: the Python agent (inside Round 43) and the Progress / Outputs panel (above the boot marker) both use it. ----- */
+const SB = { on: false, info: null, runs: 0, files: 0 };   // sandbox on/off and what it has installed (from the server), runs and files since this page opened
+const OUT = new Map();                                      // download links of files Python made (kept in memory only; a reload frees them)
+let noteOutputs = function (c, files) {                     // remember the names in the chat (saved) and the download links (memory)
+    if (!c || !files || !files.length) return;
+    c.outputs = c.outputs || [];
+    const ts = Date.now();
+    files.slice().reverse().forEach(f => {
+        const key = c.id + ':' + ts + ':' + f.name;
+        if (f.url) OUT.set(key, f.url);
+        c.outputs.unshift({ name: f.name, size: f.size, ts, key });
+        SB.files++;
+    });
+    c.outputs = c.outputs.slice(0, 30);
+    saveChats();
+};
+
 /* ----- Round 43: Run (Python) in the separate sandbox service, with downloadable files. The AI is told it exists only when the server has it switched on. ----- */
 {
     let sbOn = false, wakeAt = 0;
-    const status = fetch('/api/sandbox/status').then(r => r.json()).then(j => (sbOn = !!j.on)).catch(() => false);
+    const status = fetch('/api/sandbox/status').then(r => r.json()).then(j => { sbOn = SB.on = !!j.on; SB.info = j.info || null; return sbOn; }).catch(() => false);
     const wake = () => { if (Date.now() - wakeAt < 8 * 60000) return; wakeAt = Date.now(); fetch('/api/sandbox/wake', { method: 'POST' }).catch(() => {}); };
     const st = document.createElement('style');
     st.textContent = '.run-lab{padding:10px 14px 0;border-top:1px solid var(--line);font:500 15px/1.4 var(--serif);background:var(--surface)}.run-lab+.run-out{border-top:0;padding-top:4px}.run-files{display:flex;flex-wrap:wrap;gap:8px;padding:8px 12px 10px;align-items:flex-start}.run-files a{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--raised);color:var(--ink);font-size:13px;text-decoration:none}.run-files a:hover{border-color:var(--accent)}.run-files small{color:var(--muted)}.run-img{display:block;max-width:100%;max-height:260px;border:1px solid var(--line);border-radius:var(--r-md);background:#fff}';
@@ -4780,11 +4799,17 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
     const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', md: 'text/markdown', json: 'application/json',
         docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
     const sz = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
-    function fileNode(f) {
+    function blobUrl(f) { // one download link per file (made once, so the Outputs panel and the message share it)
+        if (f.url) return f.url;
         const ext = (f.name.split('.').pop() || '').toLowerCase();
         const bin = atob(f.b64 || ''), u8 = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-        const url = URL.createObjectURL(new Blob([u8], { type: MIME[ext] || 'application/octet-stream' }));
+        f.url = URL.createObjectURL(new Blob([u8], { type: MIME[ext] || 'application/octet-stream' }));
+        return f.url;
+    }
+    function fileNode(f) {
+        const ext = (f.name.split('.').pop() || '').toLowerCase();
+        const url = blobUrl(f);
         const wrap = el('div');
         if (/^(png|jpe?g|gif|webp)$/.test(ext)) { const im = el('img', 'run-img'); im.src = url; im.alt = f.name; wrap.append(im); }
         const a = el('a'); a.href = url; a.download = f.name; a.append(document.createTextNode('\u2B07 ' + f.name + ' '), el('small', null, sz(f.size)));
@@ -4798,7 +4823,7 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
         const ac = new AbortController(); btn._ac = ac; btn.textContent = tt('Stop');
         const tm = setTimeout(() => ac.abort(), 120000);
         try {
-            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: src }), signal: ac.signal });
+            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: src, inputs: collectInputs() }), signal: ac.signal });
             const j = await r.json().catch(() => ({}));
             out.replaceChildren();
             if (!r.ok || !j.ok) { add(j.error || ('Request failed (' + r.status + ').'), 'e'); return; }
@@ -4806,7 +4831,9 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
             if (j.stdout) add(j.stdout.replace(/\n$/, ''));
             if (j.stderr) add(j.stderr.replace(/\n$/, ''), 'e');
             if (j.timedOut) add('Stopped after the time limit.', 'e'); else if (j.exit) add('Exited with code ' + j.exit + '.', 'm');
-            if (j.files && j.files.length) { j.files.forEach(f => { try { files.append(fileNode(f)); } catch (e) {} }); files.hidden = !files.childNodes.length; }
+            if (j.truncated) add('(the output was shortened: the middle was left out)', 'm');
+            SB.runs++;
+            if (j.files && j.files.length) { j.files.forEach(blobUrl); noteOutputs(activeChat(), j.files); j.files.forEach(f => { try { files.append(fileNode(f)); } catch (e) {} }); files.hidden = !files.childNodes.length; }
             if (!out.childNodes.length) add(files.hidden ? '(finished, nothing printed)' : '(finished)', 'm');
         } catch (e) {
             out.replaceChildren(); add(e.name === 'AbortError' ? 'Stopped.' : 'Could not reach the server. Try again.', 'e');
@@ -4821,7 +4848,7 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
         const src = pre.textContent;
         status.then(on => {
             if (!on || !box.isConnected) return;
-            const run = el('button', 'copy', tt('Run')); run.type = 'button'; run.title = 'Runs on a separate sandbox server: about 25 seconds, files you save in out/ appear as downloads';
+            const run = el('button', 'copy', tt('Run')); run.type = 'button'; run.title = 'Runs on a separate sandbox server: about 30 seconds, files you save in out/ appear as downloads';
             const lab = el('div', 'run-lab', tt('Output:')); lab.hidden = true; const out = el('pre', 'run-out'); out.hidden = true; const files = el('div', 'run-files'); files.hidden = true; box.append(lab, out, files);
             run.onclick = () => runPy(src, out, files, run, lab);
             grp.prepend(run); wake();
@@ -4836,8 +4863,127 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
     extraSystem = function () {
         const s = _es43();
         if (!sbOn) return [s, 'You cannot run code yourself. Never write that you are running code and never invent what code prints; show the code and say it needs to be run elsewhere.'].filter(Boolean).join('\n\n');
-        return [s, 'Python: ```python code blocks get a Run button that runs them on a sandbox server (Python 3, about 25 seconds). Nobody can type into a running program: input() fails with EOFError, so never use input() or wait for keys. For menus, logins or games write the program so it runs by itself, using fixed example values or a scripted list of choices. To give the user a file, save it into the folder out/ (it already exists), for example out/report.docx, and it appears as a download. These work: python-docx (import docx), openpyxl, python-pptx (import pptx), reportlab, matplotlib (save a PNG into out/, never plt.show()), pandas, numpy, pillow, requests. Not allowed: subprocess, socket, ctypes, eval, exec, getattr, os.system, os.environ, files outside out/. Web access only to public sites on ports 80 and 443. You cannot run code yourself: after a Python block never write that you are running it, never write what it prints and never invent output. Tell the user to press Run; the real output appears under the block, labelled Output.'].filter(Boolean).join('\n\n');
+        return [s, sandboxText()].filter(Boolean).join('\n\n');
     };
+    /* ---- Round 50: the AI runs Python itself (a ```python run block), sees the real output and carries on. Files the user attached go into in/. ---- */
+    const b64u = s => btoa(unescape(encodeURIComponent(s)));
+    function collectInputs() { // text files attached in this chat (newest win), up to 6 files and about 1.5 MB; the program finds them in in/
+        const c = activeChat(), got = new Map();
+        (c ? c.messages : []).forEach(m => (m.attachments || []).forEach(a => { if (a.kind === 'text' && typeof a.content === 'string' && a.name) got.set(a.name.replace(/[^\w.\- ]/g, '_').slice(0, 80), a.content); }));
+        let total = 0;
+        return [...got].reverse().filter(([, t]) => (total += t.length) <= 1500000).slice(0, 6).map(([name, t]) => ({ name, b64: b64u(t) }));
+    }
+    const RUN_RE = /```(?:python|py|python3)[ \t]+run\b[^\n]*\n([\s\S]*?)```/i;
+    const firstRun = text => { const m = RUN_RE.exec(text || ''); return m ? { code: m[1], end: m.index + m[0].length } : null; };
+    const cutMid = (s, n) => s.length <= n ? s : s.slice(0, Math.round(n * 0.6)) + '\n…[' + (s.length - n) + ' characters left out]…\n' + s.slice(-Math.round(n * 0.4));
+    const toolFiles = new Map(); // files from automatic runs: message id -> files (they live until the page is reloaded)
+    const MAX_AUTO = 4;          // automatic runs after one message of the person
+    let agentN = 0;
+    const st2 = document.createElement('style');
+    st2.textContent = '.msg.tool{margin:-12px 0 22px}.tool-card{border:1px solid var(--line);border-radius:var(--r-md);background:var(--raised);font-size:13.5px}.tool-card>summary{cursor:pointer;padding:8px 12px;color:var(--muted);list-style:none}.tool-card>summary::before{content:"\\25B8  "}.tool-card[open]>summary::before{content:"\\25BE  "}.tool-card pre{margin:0;padding:4px 12px 10px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 var(--mono,ui-monospace,monospace);max-height:320px;overflow:auto}.tool-card.bad>summary{color:var(--danger)}.tool-card .run-files{padding-top:0}.tool-note{padding:0 12px 10px;color:var(--muted);font-size:12px}';
+    document.head.appendChild(st2);
+    const _bm50 = buildMsg;
+    buildMsg = function (m, streaming) {
+        if (!m.tool) return _bm50.apply(this, arguments);
+        const wrap = el('article', 'msg tool'); wrap.dataset.id = m.id;
+        const running = !!streaming && !m.toolMs && !m.toolOut;
+        const d = el('details', 'tool-card' + (m.toolBad ? ' bad' : ''));
+        d.open = running || (m.toolOut || '').length < 600;
+        d.append(el('summary', null, '🐍 ' + (running ? tt('Python is running…') : tt(m.toolBad ? 'Python ran with an error' : 'Python ran automatically')) + (m.toolMs ? ' · ' + (m.toolMs / 1000).toFixed(1) + ' s' : '')));
+        if (m.toolOut) d.append(el('pre', null, m.toolOut));
+        const fl = toolFiles.get(m.id);
+        if (fl && fl.length) { const row = el('div', 'run-files'); fl.forEach(f => { try { row.append(fileNode(f)); } catch (e) {} }); d.append(row); }
+        else if (m.toolFiles && m.toolFiles.length) d.append(el('div', 'tool-note', tt('Files made') + ': ' + m.toolFiles.join(', ') + ' (' + tt('the download is gone after a reload; ask the AI to make it again') + ')'));
+        wrap.append(d);
+        return wrap;
+    };
+    function resultText(j) {
+        const out = ['[Python result. The site ran your program just now; everything below is the REAL output.]',
+            'exit: ' + (j.timedOut ? 'stopped at the time limit' : (j.exit == null ? 0 : j.exit)) + ' (' + ((j.ms || 0) / 1000).toFixed(1) + ' s)'];
+        if (j.stdout) out.push('printed:\n' + FENCE + '\n' + cutMid(j.stdout.replace(/\n$/, ''), 6000) + '\n' + FENCE);
+        if (j.stderr) out.push('errors:\n' + FENCE + '\n' + cutMid(j.stderr.replace(/\n$/, ''), 3000) + '\n' + FENCE);
+        if (!j.stdout && !j.stderr) out.push('(nothing was printed)');
+        if (j.files && j.files.length) out.push('files saved, the user can download them from the Outputs panel: ' + j.files.map(f => f.name + ' (' + sz(f.size) + ')').join(', '));
+        if (j.truncated) out.push('(the output was shortened)');
+        out.push('Now carry on. Tell the user the answer in their language using only this real output. If it failed, fix the program and run it again. Do not repeat the whole program unless you are fixing it.');
+        return out.join('\n\n');
+    }
+    async function autoRun(chat, code) { // runs one program for the AI; returns false if the person stopped it
+        const tm = { id: uid(), role: 'tool', tool: true, text: '', toolOut: '', toolBad: false, toolMs: 0, ts: Date.now() };
+        chat.messages.push(tm);
+        let node = buildMsg(tm, true); thread.append(node); scrollBottom(true);
+        setBusy(true);
+        const ac = new AbortController(); abortCtl = ac;
+        let stopped = false, files = [], slow = false;
+        const tmo = setTimeout(() => { slow = true; ac.abort(); }, 130000);
+        try {
+            wake();
+            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, inputs: collectInputs() }), signal: ac.signal });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok || !j.ok) {
+                tm.toolBad = true; tm.toolOut = j.error || ('Request failed (' + r.status + ').');
+                tm.text = '[Python result. The program could not be run: ' + tm.toolOut + ' Tell the user plainly. Do not invent any output.]';
+            } else if (j.blocked) {
+                tm.toolBad = true; tm.toolOut = 'Not run: ' + j.blocked;
+                tm.text = '[Python result. The program was NOT run: ' + j.blocked + '. Rewrite it without that and run it again.]';
+            } else {
+                SB.runs++; files = j.files || [];
+                tm.toolMs = j.ms || 1; tm.toolBad = !!(j.timedOut || j.exit);
+                tm.toolOut = cutMid([j.stdout ? j.stdout.replace(/\n$/, '') : '', j.stderr ? j.stderr.replace(/\n$/, '') : '', j.timedOut ? 'Stopped after the time limit.' : ''].filter(Boolean).join('\n') || '(nothing was printed)', 6000);
+                tm.text = resultText(j);
+                if (files.length) { files.forEach(blobUrl); toolFiles.set(tm.id, files); tm.toolFiles = files.map(f => f.name); noteOutputs(chat, files); }
+            }
+        } catch (e) {
+            if (e.name === 'AbortError' && !slow) stopped = true;
+            else { tm.toolBad = true; tm.toolOut = slow ? 'The sandbox took too long to answer.' : 'Could not reach the sandbox.'; tm.text = '[Python result. ' + tm.toolOut + ' Tell the user plainly. Do not invent any output.]'; }
+        } finally { clearTimeout(tmo); if (abortCtl === ac) abortCtl = null; setBusy(false); }
+        if (stopped) { chat.messages = chat.messages.filter(x => x !== tm); node.remove(); saveChats(); return false; }
+        const fresh = buildMsg(tm, false); node.replaceWith(fresh); node = fresh;
+        chat.updated = Date.now(); saveChats();
+        return true;
+    }
+    async function agentLoop(chat, inner) {
+        for (let guard = 0; guard < MAX_AUTO + 1; guard++) {
+            if (!SB.on || prefs.pyAuto === false || prefs.kids || activeChat() !== chat) return;
+            const m = chat.messages[chat.messages.length - 1];
+            if (!m || m.role !== 'assistant' || m.error || m.stopped || !m.text) return;
+            const run = firstRun(m.text); if (!run) return;
+            if (agentN >= MAX_AUTO) { toast(tt('The AI wanted to run Python again. Press Run under the code to go on.'), 6000); return; }
+            agentN++;
+            m.text = m.text.slice(0, run.end).replace(/\s+$/, '');   // anything written after the block could only be a guess at the output
+            const node = $('[data-id="' + m.id + '"]'); if (node) paintAssistant(node, m, false);
+            saveChats();
+            if (!(await autoRun(chat, run.code))) return;
+            await inner.call(null, chat);
+        }
+    }
+    const _gen50 = generate;
+    generate = async function (chat) {
+        const last = chat.messages[chat.messages.length - 1];
+        if (last && last.role === 'user') agentN = 0;            // a new message from the person: the automatic runs start counting again
+        await _gen50.apply(this, arguments);
+        try { await agentLoop(chat, _gen50); } catch (e) { setBusy(false); }
+        try { syncTasks(chat); } catch (e) {}
+    };
+    const _bw50 = buildWire;
+    buildWire = function (chat) { // the program results are saved as 'tool' messages; the model gets them as messages from the user
+        const copy = chat.messages.some(m => m.tool) ? Object.assign({}, chat, { messages: chat.messages.map(m => m.tool ? { id: m.id, role: 'user', text: m.text, ts: m.ts } : m) }) : chat;
+        return _bw50.call(this, copy);
+    };
+    function sandboxText() {
+        const info = SB.info, libs = info && info.libs ? Object.keys(info.libs) : [];
+        const lib = libs.length ? libs.join(', ') : 'numpy, pandas, scipy, scikit-learn, sympy, networkx, matplotlib, seaborn, pillow, python-docx, openpyxl, xlsxwriter, python-pptx, reportlab, pypdf, requests, beautifulsoup4, lxml, markdown, pyyaml, tabulate, qrcode, python-dateutil, pytz';
+        const secs = (info && info.limits && info.limits.seconds) || 30;
+        const auto = prefs.pyAuto !== false && !prefs.kids;
+        return [
+            'PYTHON SANDBOX: you can run Python 3' + (info && info.python ? ' (' + info.python + ')' : '') + ' on a separate sandbox server (about ' + secs + ' seconds per run, nobody can type into it).',
+            auto
+                ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block. The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for things you can answer directly. A plain ```python block is only shown with a Run button for the user.'
+                : 'Python blocks get a Run button for the user. You cannot run code yourself: after a Python block never write that you are running it, never write what it prints and never invent output. Tell the user to press Run; the real output appears under the block, labelled Output.',
+            'PROGRAM RULES: input() fails (no keyboard), so use fixed example values or a scripted list of choices. The value of the last line is printed automatically, like a notebook. Save files in the folder out/ (it exists), for example out/report.docx; they appear in the Outputs panel as downloads. Charts: plt.savefig("out/chart.png") (plt.show() is saved automatically too). Text files the user attached in this chat are in the folder in/ under the same names. INSTALLED: ' + lib + '. Not installed: tensorflow, torch, opencv. Not allowed: subprocess, socket, ctypes, eval, exec, getattr, os.system, os.environ, importing the service\'s own files, and files outside in/ and out/.',
+            'INTERNET from Python (public websites on ports 80 and 443 only; text only, no JavaScript, no logins): import web, then web.search("words") gives a list of {title, url, snippet}; web.research("question", pages=3) searches, opens the best pages and prints their text; web.read(url) or web.text(url) read one page (HTML, text, JSON or PDF); web.json(url) reads a public JSON API; web.save(url, "name.png") downloads a file into out/. When the user needs current or checkable facts (news, prices, versions, weather, who holds a job now, anything that may have changed) use these instead of answering from memory, and give the web addresses you used. Some sites refuse automated visitors: if a page is blocked or empty say so honestly and try another source. Never make up what a page says.'
+        ].join('\n\n');
+    }
     Object.assign(RU_X, { 'Stop': 'Стоп', 'Output:': 'Вывод:' });
 }
 
@@ -5157,6 +5303,119 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
         if (HF.on) { if (!mini.isConnected) hfBtn.replaceChildren(mini); if (!raf) raf = requestAnimationFrame(frame); }
         else if (mini.isConnected) { hfBtn.innerHTML = hfIcon; amp = 0.1; pulse = 0; }
     };
+}
+
+/* ----- Round 50: Progress (task list saved with the chat), Outputs (files Python made) and Used in this session, in the Activity panel ----- */
+{
+    const st = document.createElement('style');
+    st.textContent = '.prog-step{cursor:pointer}.prog-step:hover span{color:var(--ink)}.task-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:2px 0 8px}.task-clear{background:none;border:0;padding:0;color:var(--accent);font:inherit;cursor:pointer}#act-out{margin-top:10px}#act-out a{color:var(--accent);text-decoration:none;overflow-wrap:anywhere}#act-out a:hover{text-decoration:underline}#act-out .gone{opacity:.7}';
+    document.head.appendChild(st);
+}
+function scanProgress(c) { // the newest <progress> list the AI wrote in this chat: { steps, key }
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+        const m = c.messages[i]; if (m.role !== 'assistant') continue;
+        const all = [...String(m.text || '').matchAll(PROG_RE)]; if (!all.length) continue;
+        const raw = all[all.length - 1][1];
+        const steps = raw.split('\n').map(l => l.trim()).map(l => { const x = l.match(/^[-*]?\s*\[( |x|~)\]\s*(.+)$/i); return x ? { s: x[1].toLowerCase() === 'x' ? 'done' : x[1] === '~' ? 'run' : 'todo', t: x[2].slice(0, 200) } : null; }).filter(Boolean).slice(0, 12);
+        if (steps.length) return { steps, key: m.id + ':' + raw.trim().length };
+    }
+    return null;
+}
+progressSteps = function () { // the saved list wins once a reply is finished; a list still being written is shown live
+    const c = activeChat(); if (!c) return [];
+    const live = scanProgress(c);
+    if (live && c.tasksKey !== live.key) {
+        if (busy) return live.steps;
+        c.tasks = live.steps; c.tasksKey = live.key; saveChats();
+    }
+    return c.tasks || [];
+};
+function syncTasks(chat) { // called when a reply (and any automatic Python runs after it) is finished: keep the AI's list with the chat
+    if (!chat) return;
+    const live = scanProgress(chat);
+    if (live && chat.tasksKey !== live.key) { chat.tasks = live.steps; chat.tasksKey = live.key; saveChats(); }
+}
+{
+    const body = $('#act-body');
+    if (body) body.addEventListener('click', e => {   // one listener: the boxes below are redrawn, so buttons inside them cannot hold their own
+        const c = activeChat(); if (!c || !e.target.closest) return;
+        if (e.target.closest('.task-clear')) {
+            const live = scanProgress(c); c.tasks = []; if (live) c.tasksKey = live.key; saveChats(); renderAct(true); return;
+        }
+        const step = e.target.closest('.prog-step');
+        if (step) {   // click a task: to do > doing > done > to do
+            const i = [...body.querySelectorAll('.prog-step')].indexOf(step), t = progressSteps();
+            if (i < 0 || !t[i]) return;
+            c.tasks = t.map(x => Object.assign({}, x));
+            const s = c.tasks[i]; s.s = s.s === 'todo' ? 'run' : s.s === 'run' ? 'done' : 'todo';
+            const live = scanProgress(c); if (live) c.tasksKey = live.key;
+            saveChats(); renderAct(true);
+        }
+    });
+}
+const fileIcon = n => { const e = (String(n).split('.').pop() || '').toLowerCase(); return /^(png|jpe?g|gif|webp|svg)$/.test(e) ? '🖼️' : e === 'pdf' ? '📕' : /^docx?$/.test(e) ? '📝' : /^(xlsx?|csv)$/.test(e) ? '📊' : /^pptx?$/.test(e) ? '📽️' : /^(txt|md|json|html)$/.test(e) ? '📄' : '📎'; };
+let actSig50 = '';
+const _raO = renderAct;
+renderAct = function (force) {
+    if (act.hidden) return;
+    const c0 = activeChat(), m0 = c0 && c0.messages[c0.messages.length - 1];
+    const sig = [c0 && c0.id, c0 && c0.messages.length, m0 && m0.id, m0 && (m0.text || '').length, m0 && (m0.thought || '').length, m0 && m0.error, busy, busy ? Math.floor(Date.now() / 1000) : 0,
+        JSON.stringify(c0 && c0.tasks), c0 && c0.tasksKey, (c0 && c0.outputs || []).length, SB.runs, SB.files, Math.round((Date.now() - sessT0) / 60000), progressItems().map(r => r.join(':')).join('|'), prefs.web, prefs.memory].join('~');
+    if (force !== true && sig === actSig50 && $('#act-prog') && $('#act-out')) return;   // nothing changed: leave the boxes alone so clicks on them are not lost
+    actSig50 = sig;
+    _raO(force);
+    const body = $('#act-body'); if (!body) return;
+    const c = activeChat();
+    // Progress: the saved task list
+    const box = $('#act-prog');
+    if (box) {
+        const sub = box.querySelector('small.sub'); if (sub) sub.textContent = tt('What the AI used in this chat');
+        const steps = progressSteps();
+        box.querySelector('.task-foot')?.remove();
+        if (steps.length) {
+            const foot = el('div', 'task-foot'), done = steps.filter(x => x.s === 'done').length, clear = el('button', 'task-clear', tt('Clear')); clear.type = 'button';
+            foot.append(el('span', null, tf('{0} of {1} done', done, steps.length) + ' · ' + tt('click a task to change it')), clear);
+            (sub || box.lastChild).before(foot);
+        } else {
+            const none = el('small', 'task-foot', tt('No tasks yet. When the AI plans a job with several steps, it saves the list here.')); none.style.display = 'block';
+            (sub || box.lastChild).before(none);
+        }
+    }
+    // Outputs: files Python made in this chat
+    body.querySelector('#act-out')?.remove();
+    const outs = (c && c.outputs) || [], ob = el('div', 'act-prog'); ob.id = 'act-out';
+    ob.append(el('b', null, tt('Outputs')), el('small', 'sub', tt('Files the AI made with Python')));
+    if (!outs.length) ob.append(el('small', null, tt('Nothing yet. Files made by Python appear here.')));
+    outs.slice(0, 10).forEach(o => {
+        const url = OUT.get(o.key), r = el('div', 'prog-row' + (url ? '' : ' gone'));
+        r.append(el('i', null, fileIcon(o.name)));
+        const s = el('span');
+        if (url) { const a = el('a', null, o.name); a.href = url; a.download = o.name; s.append(a); } else s.append(document.createTextNode(o.name));
+        s.append(el('em', null, fmt(o.size || 0) + (url ? '' : ' · ' + tt('download gone after a reload'))));
+        r.append(s); ob.append(r);
+    });
+    if (box) box.after(ob); else { const sess = body.querySelector('#act-sess'); if (sess) body.insertBefore(ob, sess); else body.append(ob); }
+    // Used in this session: add the Python numbers
+    const ss = body.querySelector('#act-sess');
+    if (ss && (SB.runs || SB.files)) {
+        const note = ss.querySelector('small');
+        [[tt('Python runs'), SB.runs], [tt('Files made'), SB.files]].filter(x => x[1]).forEach(([k, v]) => { const r = el('div'); r.append(el('span', null, k), el('span', null, String(v))); note ? note.before(r) : ss.append(r); });
+    }
+};
+const _esT50 = extraSystem;
+extraSystem = function () {
+    const c = activeChat(), t = c && c.tasks && c.tasks.length ? c.tasks : null;
+    const s = t ? 'Task list saved for this chat (the user sees it in the Progress panel and can click a task to change its state): ' + t.map(x => (x.s === 'done' ? '[x] ' : x.s === 'run' ? '[~] ' : '[ ] ') + x.t).join(' | ') + '. When you work on these tasks, send the whole updated list again in a <progress> block.' : '';
+    return [s, _esT50()].filter(Boolean).join('\n\n');
+};
+{   // Settings: let the AI run Python by itself
+    const fr = $('#set-follow') && $('#set-follow').closest('.row');
+    if (fr) {
+        fr.insertAdjacentHTML('afterend', '<label class="row" id="row-pyauto"><div><span class="lbl">Let the AI run Python by itself</span><small>When the AI needs a real result it runs a short program, reads the output and carries on (up to 4 runs after each message). Switch off to get a Run button only.</small></div><input type="checkbox" class="switch" id="set-pyauto"></label>');
+        $('#set-pyauto').addEventListener('change', () => { prefs.pyAuto = $('#set-pyauto').checked; savePrefs(); });
+        const _osA = openSettings;
+        openSettings = function () { _osA.apply(this, arguments); $('#set-pyauto').checked = prefs.pyAuto !== false; $('#row-pyauto').hidden = !SB.on; };
+    }
 }
 
 /* ---------- boot ---------- */
