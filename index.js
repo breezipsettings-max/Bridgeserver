@@ -341,6 +341,7 @@ app.use((req, res, next) => {
 
 // Serve only the page and /assets, not the whole repo (Index.js, package.json, etc.)
 const htmlFile = ['index.html', 'Index.html'].find(f => fs.existsSync(path.join(__dirname, f)));
+app.get('/ping', (req, res) => res.type('text').send('ok')); // tiny reply for uptime pingers (cron-job.org)
 app.get('/', (req, res) => {
     if (!htmlFile) return res.status(500).send('index.html is missing.');
     res.sendFile(path.join(__dirname, htmlFile));
