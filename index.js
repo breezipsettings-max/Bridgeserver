@@ -809,6 +809,54 @@ async function notifyOwner(content) {
 }
 const feedbackSeen = new Map(); // text hash -> time (ignores the same text sent again within an hour)
 const FEEDBACK_KINDS = { idea: '💡 Idea', bug: '🐞 Bug report', other: '💬 Something else' };
+// ---------- Python sandbox (a SEPARATE Render service that holds no keys; see the fva-sandbox repo) ----------
+const SANDBOX_URL = String(process.env.SANDBOX_URL || '').replace(/\/+$/, ''), SANDBOX_KEY = process.env.SANDBOX_KEY || '';
+const SANDBOX_DAILY = Number(process.env.SANDBOX_DAILY) || 300;
+let sandboxDay = '', sandboxUsed = 0;
+const sandboxOn = () => !!(SANDBOX_URL && SANDBOX_KEY);
+app.get('/api/sandbox/status', (req, res) => res.json({ on: sandboxOn() }));
+app.post('/api/sandbox/wake', (req, res) => {
+    if (!sandboxOn()) return res.json({ ok: false });
+    if (hit(`sbw:${req.ip}`, 4, 10 * 60000) && hit('sbw:all', 40, 3600000)) {
+        fetch(SANDBOX_URL + '/ping', { signal: AbortSignal.timeout(90000) }).catch(() => {}); // starts the sleeping service; nothing is sent to it
+    }
+    res.json({ ok: true });
+});
+app.post('/api/sandbox/run', async (req, res) => {
+    if (!sandboxOn()) return res.status(503).json({ ok: false, error: 'Python is not switched on for this site yet.' });
+    const code = req.body && req.body.code;
+    if (typeof code !== 'string' || !code.trim()) return res.status(400).json({ ok: false, error: 'No code to run.' });
+    if (code.length > 40000) return res.status(413).json({ ok: false, error: 'That program is too long to run here.' });
+    if (!hit(`sb:${req.ip}`, 6, 60000) || !hit(`sbd:${req.ip}`, 60, 86400000)) return res.status(429).json({ ok: false, error: 'You ran code a lot just now. Please wait a bit and try again.' });
+    const today = new Date().toISOString().slice(0, 10);
+    if (sandboxDay !== today) { sandboxDay = today; sandboxUsed = 0; }
+    if (sandboxUsed >= SANDBOX_DAILY) return res.status(429).json({ ok: false, error: 'Python has reached its limit for today. It resets at midnight UTC.' });
+    sandboxUsed++;
+    // The sandbox may be asleep (about a minute to wake). Try a few times; only the code and the shared password are sent.
+    let last = 'The sandbox did not answer.';
+    for (let i = 0; i < 6; i++) {
+        try {
+            const r = await fetch(SANDBOX_URL + '/run', {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sandbox-Key': SANDBOX_KEY },
+                body: JSON.stringify({ code }), signal: AbortSignal.timeout(45000)
+            });
+            const ct = r.headers.get('content-type') || '';
+            if (ct.includes('application/json')) {
+                const j = await r.json();
+                if (r.status === 401 || r.status === 503) { console.error('[sandbox] key problem:', j.error); return res.status(502).json({ ok: false, error: 'The sandbox is set up wrongly (key). Tell the site owner.' }); }
+                if (!j.ok) return res.status(r.status === 429 ? 429 : 502).json({ ok: false, error: String(j.error || 'The sandbox could not run that.').slice(0, 200) });
+                const files = (Array.isArray(j.files) ? j.files : []).slice(0, 10).map(f => ({ name: String(f.name || 'file').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0, b64: String(f.b64 || '') }));
+                return res.json({ ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files });
+            }
+            last = 'The sandbox is waking up.'; // Render shows an HTML loading page while a free service starts
+        } catch (e) { last = 'The sandbox is waking up.'; }
+        if (req.destroyed || res.writableEnded) return;
+        await new Promise(r => setTimeout(r, 8000));
+    }
+    sandboxUsed = Math.max(0, sandboxUsed - 1);
+    res.status(504).json({ ok: false, error: last + ' Please try again in a minute.' });
+});
+
 app.post('/api/feedback', async (req, res) => {
     if (!DISCORD.token || !/^\d+$/.test(DISCORD.owner)) return res.status(503).json({ error: 'Suggestions are not switched on for this site yet.' });
     if (!hit(`fb:${req.ip}`, 3, 10 * 60000) || !hit('fb:all', 30, 3600000)) return res.status(429).json({ error: 'You sent a few suggestions already. Please try again later.' });
