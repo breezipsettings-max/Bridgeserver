@@ -4957,6 +4957,7 @@ let noteOutputs = function (c, files) {                     // remember the name
             if (!run) { // the AI says it searched the web but wrote no program: nothing was searched, so say so and make it do it for real (once)
                 if (claimN < 1 && agentN < MAX_AUTO && /\b(i(?:'ve| have)? (?:just )?(?:searched|googled|looked (?:it |this |that )?up|browsed|checked (?:online|the web|the internet))|my (?:web |internet )?search|search results (?:show|say|indicate)|according to my search|i searched)\b/i.test(m.text)) {
                     claimN++; agentN++;
+                    m.text = '(The AI claimed it had searched the web but it had not, so that answer was removed. Its real search follows.)'; { const nd = $('[data-id="' + m.id + '"]'); if (nd) paintAssistant(nd, m, false); }
                     const tm = { id: uid(), role: 'tool', tool: true, text: '[The site did NOT run any search. Your reply had no Python block, so nothing was searched and anything you said about search results is not real. Do not claim a search. Write a ```python run block that calls web.research("short query") now, then answer only from its real output.]', toolOut: 'No search was run: the reply claimed one without using Python.', toolBad: true, toolMs: 0, ts: Date.now() };
                     chat.messages.push(tm); thread.append(buildMsg(tm, false)); scrollBottom(true); saveChats();
                     await inner.call(null, chat); continue;
