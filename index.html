@@ -2150,7 +2150,7 @@ input.addEventListener('keydown', e => {
 /* ---------- more free AI providers: list the ones the server has keys for ---------- */
 function addFreeOptions(c) {
     const sel = $('#set-provider'); if (!sel || !c.free) return;
-    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : f.id === 'bazaarlink' ? ' (small free quota)' : ' (free daily quota)'); sel.append(o); } });
+    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : f.id === 'bazaarlink' ? ' (small free quota)' : /^extra\d$/.test(f.id) ? ' (custom)' : ' (free daily quota)'); sel.append(o); } });
     sel.value = prefs.provider; refreshChip();
 }
 
@@ -4270,6 +4270,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-m', d: '12 Dec 2026', t: 'Custom providers', items: ['Custom providers: the site owner can add any OpenAI-compatible AI service with Render variables only. It then shows in Settings, the Model list and the automatic fallback.'] },
         { v: '2026-12-12-l', d: '12 Dec 2026', t: 'Providers removed', items: ['OpenRouter, OrcaRouter and ModelScope: removed from the list because they no longer work. Groq, Gemini, Cloudflare and the other providers are unchanged.'] },
         { v: '2026-12-12-k', d: '12 Dec 2026', t: 'Python output', items: ['Output: the result of Run now appears under an Output label below the code.', 'AI replies: it no longer writes a made-up Running the code line or invented results. Press Run for the real output.'] },
         { v: '2026-12-12-j', d: '12 Dec 2026', t: 'Python and files', items: ['Run (Python): Python code blocks have a Run button when the sandbox server is switched on.', 'Files: code that saves into out/ gives download cards (Word, Excel, PowerPoint, PDF, charts).'] },
