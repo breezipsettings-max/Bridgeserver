@@ -4265,17 +4265,19 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
-        { v: '2026-12-12-d', d: '12 Dec 2026', t: 'Update log', items: ['This "What\'s new" list. A dot appears on your profile when there is something you have not seen yet.'] },
-        { v: '2026-12-12-c', d: '12 Dec 2026', t: 'Math, diagrams, code and search', items: [
-            'Equations written in LaTeX now show as real maths.',
-            'Diagrams written in a mermaid block now show as pictures (the Code button shows the source).',
-            'JavaScript code blocks have a Run button. It runs inside your browser with no internet and stops after 8 seconds.',
-            'Search inside a chat: the magnifier in the top bar highlights every match.'] },
-        { v: '2026-12-12-b', d: '12 Dec 2026', t: 'Projects, suggestions and phones', items: [
-            'Projects: instructions, files and chats together in one place.',
-            'Send a suggestion: tell the site owner about an idea or a bug.',
-            'Better phone layout: swipe from the left edge for the sidebar, safe areas for the notch, no zoom when typing.',
-            'The Activity panel has a Progress box.'] }
+        { v: '2026-12-12-d', d: '12 Dec 2026', t: "A place to see what's changed", items: [
+            "You're looking at it! Whenever we tweak something, it lands here.",
+            "If a little dot shows up on your profile picture, there's something new to check out."] },
+        { v: '2026-12-12-c', d: '12 Dec 2026', t: "Maths, diagrams, code and search", items: [
+            "Equations now look like real maths instead of a mess of dollar signs.",
+            "Ask for a flowchart and you get an actual picture. Tap Code if you want the raw text.",
+            "JavaScript code has a Run button now. It runs right in your browser, can't touch the internet, and gives up after 8 seconds so it can't freeze the page.",
+            "Lost something in a long chat? The magnifier at the top searches the whole conversation and highlights every match."] },
+        { v: '2026-12-12-b', d: '12 Dec 2026', t: "Projects, suggestions and a nicer phone layout", items: [
+            "Projects keep your instructions, files and chats together in one spot.",
+            "Got an idea or hit a bug? Send a suggestion and it goes straight to us.",
+            "On a phone, swipe in from the left edge to open the sidebar. It also stays clear of the notch now and no longer zooms in when you start typing.",
+            "The Activity panel has a Progress box that shows what's been going on in your session."] }
     ];
     const cur = WN[0].v;
     const unseen = () => prefs.wnSeen !== cur;
