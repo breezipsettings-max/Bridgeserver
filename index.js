@@ -294,6 +294,19 @@ const FREE_DEFS = [
     { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', key: 'NVIDIA_API_KEY', model: 'NVIDIA_MODEL', dflt: '' },
     { id: 'mistral', label: 'Mistral', url: 'https://api.mistral.ai/v1', key: 'MISTRAL_API_KEY', model: 'MISTRAL_MODEL', dflt: 'mistral-small-latest' }
 ];
+// ---------- Custom providers: any OpenAI-compatible API, added with Render variables only (no code change) ----------
+// For n = 1 to 8 set EXTRAn_URL (base address, for example https://api.llm7.io/v1), EXTRAn_API_KEY, EXTRAn_MODEL,
+// and optionally EXTRAn_LABEL (the name shown in Settings), EXTRAn_VISION=1 (the model reads images) and EXTRAn_MODELS (favourite model list).
+for (let n = 1; n <= 8; n++) {
+    const url = String(process.env['EXTRA' + n + '_URL'] || '').trim().replace(/\/+$/, '');
+    if (!url) continue;
+    if (!/^https?:\/\/[^\s]+$/i.test(url)) { console.warn('[custom provider ' + n + '] EXTRA' + n + '_URL must start with https://, skipped.'); continue; }
+    FREE_DEFS.push({
+        id: 'extra' + n, label: String(process.env['EXTRA' + n + '_LABEL'] || '').trim().slice(0, 60) || 'Custom provider ' + n,
+        url, key: 'EXTRA' + n + '_API_KEY', model: 'EXTRA' + n + '_MODEL', dflt: '',
+        vision: /^(1|true|yes)$/i.test(String(process.env['EXTRA' + n + '_VISION'] || ''))
+    });
+}
 const FREE = {};
 for (const d of FREE_DEFS) {
     const apiKey = process.env[d.key], model = process.env[d.model] || d.dflt;
