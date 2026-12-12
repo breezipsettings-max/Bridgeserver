@@ -678,6 +678,154 @@ app.post('/v1/chat/completions', v1Guard, async (req, res) => {
     }
 });
 
+// ---------- Discord bot (private slash commands /ask and /new) ----------
+// Discord POSTs each command to /discord/interactions, so no always-on bot connection is needed (works on Render free).
+// Switched off until DISCORD_PUBLIC_KEY, DISCORD_APP_ID and DISCORD_OWNER_ID are set. Only the owner's Discord user may use it.
+// Optional: DISCORD_BOT_TOKEN registers the commands at startup (add DISCORD_GUILD_ID to make them appear instantly in one server).
+const DISCORD = {
+    key: (process.env.DISCORD_PUBLIC_KEY || '').trim(),
+    app: (process.env.DISCORD_APP_ID || '').trim(),
+    owner: (process.env.DISCORD_OWNER_ID || '').trim(),
+    token: (process.env.DISCORD_BOT_TOKEN || '').trim(),
+    guild: (process.env.DISCORD_GUILD_ID || '').trim()
+};
+let discordPub = null;
+try {
+    if (/^[0-9a-f]{64}$/i.test(DISCORD.key)) discordPub = crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(DISCORD.key, 'hex')]), format: 'der', type: 'spki' });
+} catch (e) { console.warn('⚠️ DISCORD_PUBLIC_KEY could not be read:', e.message); }
+const discordOn = !!(discordPub && DISCORD.app && DISCORD.owner);
+if ((DISCORD.key || DISCORD.app || DISCORD.owner) && !discordOn) console.warn('⚠️ Discord bot is off: it needs a valid DISCORD_PUBLIC_KEY (64 hex characters), DISCORD_APP_ID and DISCORD_OWNER_ID.');
+const discordChats = new Map(); // owner id -> { t, msgs } short memory, lost on restart
+const ephemeral = content => ({ type: 4, data: { content, flags: 64 } });
+
+function discordVerified(req) {
+    try {
+        const sig = String(req.headers['x-signature-ed25519'] || ''), ts = String(req.headers['x-signature-timestamp'] || '');
+        if (!/^[0-9a-f]{128}$/i.test(sig) || !/^\d+$/.test(ts) || !req.rawBody) return false;
+        if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false; // old requests are refused (replay)
+        return crypto.verify(null, Buffer.concat([Buffer.from(ts), req.rawBody]), discordPub, Buffer.from(sig, 'hex'));
+    } catch (e) { return false; }
+}
+async function discordAnswer(history, signal) {
+    const system = 'You are the assistant behind a private Discord bot. Be direct and accurate. Discord Markdown is allowed. Keep replies under about 1800 characters unless the user asks for more.';
+    const { messages } = parseChat({ messages: history, system, provider: 'auto' });
+    const candidates = [];
+    if (KILO) candidates.push('kilo');
+    for (const id of Object.keys(FREE)) candidates.push(id);
+    if (getAccounts().length) candidates.push('cloudflare');
+    if (!candidates.length) throw new UserError('No AI provider is configured on the server.');
+    let lastErr = null;
+    for (const name of candidates) {
+        let full = ''; const onDelta = t => { full += t; }, noThought = () => {};
+        try {
+            if (name === 'kilo') await streamKilo(messages, system, signal, onDelta, noThought);
+            else if (FREE[name]) await streamFree(FREE[name], messages, system, signal, onDelta, noThought);
+            else await runCloudflare(messages, system, signal, onDelta, noThought);
+            if (full.trim()) return full.trim();
+            lastErr = new Error('The model sent back an empty reply.');
+        } catch (e) { lastErr = e; if (signal.aborted) break; console.warn(`[discord:${name}] failed: ${e.message}`); }
+    }
+    throw lastErr || new Error('No reply.');
+}
+function discordParts(text) { // Discord allows 2000 characters per message
+    const out = []; let t = String(text);
+    while (t.length > 1900 && out.length < 3) {
+        let cut = t.lastIndexOf('\n', 1900); if (cut < 900) cut = t.lastIndexOf(' ', 1900); if (cut < 900) cut = 1900;
+        out.push(t.slice(0, cut)); t = t.slice(cut).trimStart();
+    }
+    if (t) out.push(t.length > 1900 ? t.slice(0, 1890) + '…' : t);
+    return out;
+}
+async function discordSend(token, content, first) {
+    const base = `https://discord.com/api/v10/webhooks/${DISCORD.app}/${token}`;
+    const r = await fetch(first ? base + '/messages/@original' : base, {
+        method: first ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }), signal: AbortSignal.timeout(15000)
+    });
+    if (!r.ok) throw new Error(`Discord answered ${r.status}`);
+}
+async function discordRun(token, uid, prompt) {
+    const now = Date.now(); let h = discordChats.get(uid);
+    if (!h || now - h.t > 3600000) h = { t: now, msgs: [] };
+    const history = [...h.msgs, { role: 'user', content: prompt }];
+    stats.requests++;
+    let text, ok = true;
+    try { text = await discordAnswer(history, AbortSignal.timeout(180000)); }
+    catch (e) { ok = false; console.error('[discord]', e.message); text = '⚠️ ' + (e instanceof UserError ? e.message : `The AI provider returned an error: ${String(e.message || e).slice(0, 160)}`); }
+    if (ok) { h.msgs = [...history, { role: 'assistant', content: text.slice(0, 3000) }].slice(-10); h.t = now; discordChats.set(uid, h); }
+    const parts = discordParts(text);
+    for (let k = 0; k < parts.length; k++) await discordSend(token, parts[k], k === 0);
+}
+app.post('/discord/interactions', (req, res) => {
+    if (!hit(`dsc:${req.ip}`, 120, 60000)) return res.status(429).send('Too many requests.');
+    if (!discordOn) return res.status(503).send('The Discord bot is not set up on this server.');
+    if (!discordVerified(req)) return res.status(401).send('invalid request signature');
+    const i = req.body || {};
+    if (i.type === 1) return res.json({ type: 1 }); // Discord's check that this address works
+    if (i.type !== 2) return res.json(ephemeral('That is not supported.'));
+    const uid = String(i.member?.user?.id || i.user?.id || '');
+    if (uid !== DISCORD.owner) return res.json(ephemeral('This bot is private.'));
+    const name = i.data?.name;
+    if (name === 'new') { discordChats.delete(uid); return res.json(ephemeral('Started a fresh conversation.')); }
+    if (name !== 'ask') return res.json(ephemeral('Unknown command.'));
+    const prompt = String(i.data?.options?.find(o => o.name === 'prompt')?.value || '').slice(0, 2000).trim();
+    if (!prompt) return res.json(ephemeral('Type your question after /ask.'));
+    if (!hit(`discord:${uid}`, 20, 60000)) return res.json(ephemeral('Too many requests. Wait a minute and try again.'));
+    res.json({ type: 5 }); // "thinking…" now (Discord only waits 3 seconds); the real answer follows
+    discordRun(String(i.token), uid, prompt).catch(e => console.error('[discord send]', e.message));
+});
+async function discordRegister() {
+    if (!discordOn || !DISCORD.token) return;
+    const commands = [
+        { name: 'ask', description: 'Ask the AI something', type: 1, options: [{ type: 3, name: 'prompt', description: 'Your question', required: true, max_length: 2000 }] },
+        { name: 'new', description: 'Forget this conversation and start fresh', type: 1 }
+    ];
+    const url = `https://discord.com/api/v10/applications/${DISCORD.app}/` + (DISCORD.guild ? `guilds/${DISCORD.guild}/` : '') + 'commands';
+    const r = await fetch(url, { method: 'PUT', headers: { Authorization: 'Bot ' + DISCORD.token, 'Content-Type': 'application/json' }, body: JSON.stringify(commands), signal: AbortSignal.timeout(15000) });
+    console.log(r.ok ? '✅ Discord commands registered (/ask, /new).' : `⚠️ Discord command registration failed (${r.status}): ${(await r.text()).slice(0, 200)}`);
+}
+discordRegister().catch(e => console.warn('⚠️ Discord command registration failed:', e.message));
+
+// ---------- Visitor suggestions: the site's "Send a suggestion" button -> a Discord message to the owner ----------
+// Needs DISCORD_BOT_TOKEN and DISCORD_OWNER_ID. By default the bot sends the owner a direct message (it must share a server with the
+// owner, and the owner must allow DMs from server members). Or set DISCORD_FEEDBACK_CHANNEL_ID to post in a channel and @mention the owner.
+DISCORD.feedbackChannel = (process.env.DISCORD_FEEDBACK_CHANNEL_ID || '').trim();
+let discordDm = '';
+async function discordBot(method, apiPath, payload) {
+    const r = await fetch('https://discord.com/api/v10' + apiPath, { method, headers: { Authorization: 'Bot ' + DISCORD.token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`Discord answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    return r.json();
+}
+async function notifyOwner(content) {
+    const inChannel = !!DISCORD.feedbackChannel;
+    let ch = DISCORD.feedbackChannel;
+    if (!ch) { if (!discordDm) discordDm = (await discordBot('POST', '/users/@me/channels', { recipient_id: DISCORD.owner })).id; ch = discordDm; }
+    try { await discordBot('POST', `/channels/${ch}/messages`, { content: (inChannel ? `<@${DISCORD.owner}> ` : '') + content, allowed_mentions: { parse: [], users: inChannel ? [DISCORD.owner] : [] } }); }
+    catch (e) {
+        if (!inChannel) discordDm = '';
+        if (/\b50007\b/.test(e.message)) console.warn('⚠️ The bot cannot send you a direct message. Add it to a server you are in (invite with scope "bot"), allow DMs from server members, or set DISCORD_FEEDBACK_CHANNEL_ID.');
+        throw e;
+    }
+}
+const feedbackSeen = new Map(); // text hash -> time (ignores the same text sent again within an hour)
+const FEEDBACK_KINDS = { idea: '💡 Idea', bug: '🐞 Bug report', other: '💬 Something else' };
+app.post('/api/feedback', async (req, res) => {
+    if (!DISCORD.token || !/^\d+$/.test(DISCORD.owner)) return res.status(503).json({ error: 'Suggestions are not switched on for this site yet.' });
+    if (!hit(`fb:${req.ip}`, 3, 10 * 60000) || !hit('fb:all', 30, 3600000)) return res.status(429).json({ error: 'You sent a few suggestions already. Please try again later.' });
+    const b = req.body || {};
+    if (b.website) return res.json({ ok: true }); // hidden field that only bots fill in
+    const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, n);
+    const text = clean(b.text, 1000), contact = clean(b.contact, 80).replace(/\s+/g, ' '), kind = FEEDBACK_KINDS[b.kind] ? b.kind : 'other';
+    if (text.length < 5) return res.status(400).json({ error: 'Please write a few more words.' });
+    const key = crypto.createHash('sha256').update(text.toLowerCase()).digest('hex'), now = Date.now();
+    if (feedbackSeen.size > 200) for (const [k, t] of feedbackSeen) if (now - t > 3600000) feedbackSeen.delete(k);
+    if (now - (feedbackSeen.get(key) || 0) < 3600000) return res.json({ ok: true });
+    const quoted = text.split('\n').map(l => '> ' + l).join('\n');
+    const msg = `**New suggestion** · ${FEEDBACK_KINDS[kind]}\n${quoted}\n${contact ? '**From:** ' + contact : '_No name or contact left._'}`.slice(0, 1900);
+    try { await notifyOwner(msg); feedbackSeen.set(key, now); res.json({ ok: true }); }
+    catch (e) { console.error('[feedback]', e.message); res.status(502).json({ error: 'Could not send it right now. Please try again later.' }); }
+});
+
 // ---------- Admin (token-protected) ----------
 function requireAdmin(req, res, next) {
     const token = (req.headers.authorization || '').replace(/^Bearer /, '');
