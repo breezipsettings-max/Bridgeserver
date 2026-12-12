@@ -4820,10 +4820,16 @@ let noteOutputs = function (c, files) {                     // remember the name
         out.replaceChildren(); files.replaceChildren(); files.hidden = true; out.hidden = false; if (lab) lab.hidden = false;
         const add = (t, cls) => { if (out.textContent.length < 20000) out.append(el('span', cls || '', t + '\n')); };
         add('Running\u2026 the first run after a quiet time can take about a minute.', 'm');
+        let stdin = '';
+        if (/\binput\s*\(/.test(src)) { // the program asks questions: the person types the answers first, they are fed to input() in order
+            const a = window.prompt(tt('This program asks for input. Type all the answers in order, separated by commas (for example: e, a, t, yes).'), '');
+            if (a === null) { out.replaceChildren(); out.hidden = true; if (lab) lab.hidden = true; return; }
+            stdin = a.split(/\s*[,;|\n]\s*/).join('\n') + '\n';
+        }
         const ac = new AbortController(); btn._ac = ac; btn.textContent = tt('Stop');
         const tm = setTimeout(() => ac.abort(), 120000);
         try {
-            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: src, inputs: collectInputs() }), signal: ac.signal });
+            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: src, stdin, inputs: collectInputs() }), signal: ac.signal });
             const j = await r.json().catch(() => ({}));
             out.replaceChildren();
             if (!r.ok || !j.ok) { add(j.error || ('Request failed (' + r.status + ').'), 'e'); return; }
@@ -4873,7 +4879,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         let total = 0;
         return [...got].reverse().filter(([, t]) => (total += t.length) <= 1500000).slice(0, 6).map(([name, t]) => ({ name, b64: b64u(t) }));
     }
-    const RUN_RE = /```(?:python|py|python3)[ \t]+run\b[^\n]*\n([\s\S]*?)```/i;
+    const RUN_RE = /```(?:python|py|python3)(?:[ \t]+run\b)?[^\n]*\n([\s\S]*?)```/i;   // ANY python block is run for real (the AI cannot just claim a result)
     const firstRun = text => { const m = RUN_RE.exec(text || ''); return m ? { code: m[1], end: m.index + m[0].length } : null; };
     const cutMid = (s, n) => s.length <= n ? s : s.slice(0, Math.round(n * 0.6)) + '\n…[' + (s.length - n) + ' characters left out]…\n' + s.slice(-Math.round(n * 0.4));
     const toolFiles = new Map(); // files from automatic runs: message id -> files (they live until the page is reloaded)
@@ -4978,9 +4984,9 @@ let noteOutputs = function (c, files) {                     // remember the name
         return [
             'PYTHON SANDBOX: you can run Python 3' + (info && info.python ? ' (' + info.python + ')' : '') + ' on a separate sandbox server (about ' + secs + ' seconds per run, nobody can type into it).',
             auto
-                ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block. The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for things you can answer directly. A plain ```python block is only shown with a Run button for the user.'
+                ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for things you can answer directly. A plain ```python block is only shown with a Run button for the user.'
                 : 'Python blocks get a Run button for the user. You cannot run code yourself: after a Python block never write that you are running it, never write what it prints and never invent output. Tell the user to press Run; the real output appears under the block, labelled Output.',
-            'PROGRAM RULES: input() fails (no keyboard), so use fixed example values or a scripted list of choices. The value of the last line is printed automatically, like a notebook. Save files in the folder out/ (it exists), for example out/report.docx; they appear in the Outputs panel as downloads. Charts: plt.savefig("out/chart.png") (plt.show() is saved automatically too). Text files the user attached in this chat are in the folder in/ under the same names. INSTALLED: ' + lib + '. Not installed: tensorflow, torch, opencv. Not allowed: subprocess, socket, ctypes, eval, exec, getattr, os.system, os.environ, importing the service\'s own files, and files outside in/ and out/.',
+            'PROGRAM RULES: input() has no keyboard. For a game or a program that asks questions, NEVER pretend to play it and never write made-up turns or output: either write a version that plays itself (random or scripted choices, printing every step), or tell the user to press Run and type the answers when asked (the page feeds them to input() in order). The value of the last line is printed automatically, like a notebook. Save files in the folder out/ (it exists), for example out/report.docx; they appear in the Outputs panel as downloads. Charts: plt.savefig("out/chart.png") (plt.show() is saved automatically too). Text files the user attached in this chat are in the folder in/ under the same names. INSTALLED: ' + lib + '. Not installed: tensorflow, torch, opencv. Not allowed: subprocess, socket, ctypes, eval, exec, getattr, os.system, os.environ, importing the service\'s own files, and files outside in/ and out/.',
             'INTERNET from Python (public websites on ports 80 and 443 only; text only, no JavaScript, no logins): import web, then web.search("words") gives a list of {title, url, snippet}; web.research("question", pages=3) searches, opens the best pages and prints their text; web.read(url) or web.text(url) read one page (HTML, text, JSON or PDF); web.json(url) reads a public JSON API; web.save(url, "name.png") downloads a file into out/. When the user needs current or checkable facts (news, prices, versions, weather, who holds a job now, anything that may have changed) use these instead of answering from memory, and give the web addresses you used. Some sites refuse automated visitors: if a page is blocked or empty say so honestly and try another source. Never make up what a page says.'
         ].join('\n\n');
     }
