@@ -1251,6 +1251,8 @@ async function puterStream(messages, signal, h) {
     }
 }
 
+// Reply speed (round 42): characters per second used to type a reply out. 'natural' is the old pace; 'instant' shows text as it arrives.
+const typeRate = n => { const s = prefs.replySpeed || 'quick'; return s === 'instant' ? 1e9 : s === 'natural' ? Math.max(90, n * 1.5) : Math.max(260, n * 5); };
 async function generate(chat) {
     setBusy(true);
     const m = { id: uid(), role: 'assistant', text: '', thought: '', ts: Date.now(), via: modelLabel() };
@@ -1272,7 +1274,7 @@ async function generate(chat) {
         drain = 0;
         if (!pending) { lastTs = 0; return; }
         const dt = lastTs ? Math.min(ts - lastTs, 100) : 16; lastTs = ts;
-        carry += Math.max(90, pending.length * 1.5) * dt / 1000;
+        carry += typeRate(pending.length) * dt / 1000;
         const n = Math.floor(carry);
         if (n > 0) {
             carry -= n;
@@ -4268,6 +4270,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-i', d: '12 Dec 2026', t: 'Faster replies', items: ['Reply speed: Settings > Your AI has Natural, Quick and Instant. Quick is now the default.', 'Long chats: very old messages and big old files are trimmed before sending, so replies start faster.'] },
         { v: '2026-12-12-h', d: '12 Dec 2026', t: 'Long pasted text', items: ['Long paste: text over about 3,000 characters or 40 lines becomes a file card instead of filling the box, so typing stays fast.'] },
         { v: '2026-12-12-g', d: '12 Dec 2026', t: 'Drafts and image previews', items: ['Drafts: unsent text and attached files are kept for each chat on this device, and come back when you return.', 'Image previews: attachments keep their shape instead of a cropped square.', 'Low res badge: small images are marked, because fine text in them may be hard to read.'] },
         { v: '2026-12-12-f', d: '12 Dec 2026', t: 'Chat menu', items: ['Chat menu: the three dots beside the chat title give Star, Rename, Add to project, Share chat, Archive and Delete.'] },
@@ -4611,6 +4614,41 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
         renderStaged(); refreshNotice();
         toast(cut ? 'Long text added as a file (cut to the first ' + MAXPASTE.toLocaleString() + ' characters).' : 'Long text added as a file.');
     }, true);
+}
+
+/* ----- Round 42: faster replies. (1) Reply speed setting (Settings > Your AI). (2) The history sent to the AI is trimmed so long chats and big pasted files do not slow every reply. Reaches the AI: (2) changes what is sent. ----- */
+{
+    const row = $('#set-flash').closest('.row');
+    row.insertAdjacentHTML('afterend',
+        '<div class="row"><div><label class="lbl" for="set-speed">Reply speed</label><small>How fast a reply is typed out on screen. Quick is the default; Instant shows text the moment it arrives. This does not change how long the AI takes to start.</small></div><select id="set-speed"><option value="natural">Natural</option><option value="quick">Quick</option><option value="instant">Instant</option></select></div>');
+    const sp = $('#set-speed'); sp.value = prefs.replySpeed || 'quick';
+    sp.addEventListener('change', () => { prefs.replySpeed = sp.value; savePrefs(); toast('Reply speed: ' + sp.selectedOptions[0].textContent, 2200); });
+
+    const CTX_CHARS = 90000, OLD_FILE = 4000, KEEP_FULL_TURNS = 2;
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const fileRe = new RegExp(esc(FENCE) + '\\n([\\s\\S]*?)\\n' + esc(FENCE) + '\\n', 'g');
+    const _bw42 = buildWire;
+    buildWire = function (chat) {
+        const out = _bw42.apply(this, arguments);
+        // older user messages: shorten big attached files (the latest turns keep everything)
+        let seen = 0;
+        for (let i = out.length - 1; i >= 0; i--) {
+            if (out[i].role !== 'user') continue;
+            if (++seen <= KEEP_FULL_TURNS) continue;
+            const c = out[i].content;
+            if (typeof c === 'string' && c.length > OLD_FILE) out[i] = { ...out[i], content: c.replace(fileRe, (m, body) => body.length > OLD_FILE ? FENCE + '\n' + body.slice(0, OLD_FILE) + '\n\u2026[older file shortened by ' + (body.length - OLD_FILE) + ' characters to keep replies fast]\n' + FENCE + '\n' : m) };
+        }
+        // overall budget: drop the oldest messages once the history is very long
+        let total = 0, keep = out.length;
+        for (let i = out.length - 1; i >= 0; i--) {
+            total += (out[i].content || '').length;
+            if (total > CTX_CHARS && i < out.length - 1) { keep = out.length - 1 - i; break; }
+        }
+        let res = keep < out.length ? out.slice(out.length - keep) : out;
+        while (res.length > 1 && res[0].role !== 'user') res = res.slice(1);
+        return res;
+    };
+    Object.assign(RU_X, { 'Reply speed': 'Скорость ответа', 'Natural': 'Обычная', 'Quick': 'Быстрая', 'Instant': 'Мгновенная' });
 }
 
 /* ---------- boot ---------- */
