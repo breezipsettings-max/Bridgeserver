@@ -821,10 +821,24 @@ const feedbackSeen = new Map(); // text hash -> time (ignores the same text sent
 const FEEDBACK_KINDS = { idea: '💡 Idea', bug: '🐞 Bug report', other: '💬 Something else' };
 // ---------- Python sandbox (a SEPARATE Render service that holds no keys; see the fva-sandbox repo) ----------
 const SANDBOX_URL = String(process.env.SANDBOX_URL || '').replace(/\/+$/, ''), SANDBOX_KEY = process.env.SANDBOX_KEY || '';
-const SANDBOX_DAILY = Number(process.env.SANDBOX_DAILY) || 300;
+const SANDBOX_DAILY = Number(process.env.SANDBOX_DAILY) || 600;
 let sandboxDay = '', sandboxUsed = 0;
 const sandboxOn = () => !!(SANDBOX_URL && SANDBOX_KEY);
-app.get('/api/sandbox/status', (req, res) => res.json({ on: sandboxOn() }));
+// What the sandbox has installed and allows (read from its /info, kept 30 minutes). The page tells the AI exactly this, so it never promises a library that is not there.
+let sandboxInfo = null, sandboxInfoAt = 0;
+async function getSandboxInfo() {
+    if (!sandboxOn()) return null;
+    if (sandboxInfo && Date.now() - sandboxInfoAt < 30 * 60000) return sandboxInfo;
+    try {
+        const r = await fetch(SANDBOX_URL + '/info', { headers: { 'X-Sandbox-Key': SANDBOX_KEY }, signal: AbortSignal.timeout(8000) });
+        if ((r.headers.get('content-type') || '').includes('application/json')) {
+            const j = await r.json();
+            if (j && j.ok) { sandboxInfo = { python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 60).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), limits: { seconds: Number(j.limits && j.limits.seconds) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
+        }
+    } catch (e) { /* asleep or an older sandbox: the page falls back to its built-in text */ }
+    return sandboxInfo;
+}
+app.get('/api/sandbox/status', async (req, res) => res.json({ on: sandboxOn(), info: await getSandboxInfo() }));
 app.post('/api/sandbox/wake', (req, res) => {
     if (!sandboxOn()) return res.json({ ok: false });
     if (hit(`sbw:${req.ip}`, 4, 10 * 60000) && hit('sbw:all', 40, 3600000)) {
@@ -837,7 +851,15 @@ app.post('/api/sandbox/run', async (req, res) => {
     const code = req.body && req.body.code;
     if (typeof code !== 'string' || !code.trim()) return res.status(400).json({ ok: false, error: 'No code to run.' });
     if (code.length > 40000) return res.status(413).json({ ok: false, error: 'That program is too long to run here.' });
-    if (!hit(`sb:${req.ip}`, 6, 60000) || !hit(`sbd:${req.ip}`, 60, 86400000)) return res.status(429).json({ ok: false, error: 'You ran code a lot just now. Please wait a bit and try again.' });
+    if (!hit(`sb:${req.ip}`, 12, 60000) || !hit(`sbd:${req.ip}`, 200, 86400000)) return res.status(429).json({ ok: false, error: 'You ran code a lot just now. Please wait a bit and try again.' });
+    // optional: text for input() / sys.stdin, and the user's attached files (they appear in the folder in/ for the program)
+    const stdinText = typeof req.body.stdin === 'string' ? req.body.stdin.slice(0, 20000) : '';
+    let inputs = [], inBytes = 0;
+    if (Array.isArray(req.body.inputs)) for (const f of req.body.inputs.slice(0, 6)) {
+        if (!f || typeof f.name !== 'string' || typeof f.b64 !== 'string') continue;
+        inBytes += f.b64.length; if (inBytes > 6 * 1024 * 1024) break;
+        inputs.push({ name: f.name.replace(/[^\w.\- ]/g, '_').slice(0, 80), b64: f.b64 });
+    }
     const today = new Date().toISOString().slice(0, 10);
     if (sandboxDay !== today) { sandboxDay = today; sandboxUsed = 0; }
     if (sandboxUsed >= SANDBOX_DAILY) return res.status(429).json({ ok: false, error: 'Python has reached its limit for today. It resets at midnight UTC.' });
@@ -848,7 +870,7 @@ app.post('/api/sandbox/run', async (req, res) => {
         try {
             const r = await fetch(SANDBOX_URL + '/run', {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sandbox-Key': SANDBOX_KEY },
-                body: JSON.stringify({ code }), signal: AbortSignal.timeout(45000)
+                body: JSON.stringify({ code, stdin: stdinText, inputs }), signal: AbortSignal.timeout(75000)
             });
             const ct = r.headers.get('content-type') || '';
             if (ct.includes('application/json')) {
@@ -856,7 +878,7 @@ app.post('/api/sandbox/run', async (req, res) => {
                 if (r.status === 401 || r.status === 503) { console.error('[sandbox] key problem:', j.error); return res.status(502).json({ ok: false, error: 'The sandbox is set up wrongly (key). Tell the site owner.' }); }
                 if (!j.ok) return res.status(r.status === 429 ? 429 : 502).json({ ok: false, error: String(j.error || 'The sandbox could not run that.').slice(0, 200) });
                 const files = (Array.isArray(j.files) ? j.files : []).slice(0, 10).map(f => ({ name: String(f.name || 'file').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0, b64: String(f.b64 || '') }));
-                return res.json({ ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files });
+                return res.json({ ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, truncated: !!j.truncated, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files });
             }
             last = 'The sandbox is waking up.'; // Render shows an HTML loading page while a free service starts
         } catch (e) { last = 'The sandbox is waking up.'; }
