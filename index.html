@@ -4378,6 +4378,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-s', d: '12 Dec 2026', t: 'Voice spectrum', items: ['Live voice chat: the round orb is now a set of curved lines that move up and down, and the headset button shows the same moving lines while voice chat is on.', 'The lines rise when you speak, move lively while the AI speaks, and calm down while it thinks.'] },
         { v: '2026-12-12-r', d: '12 Dec 2026', t: 'Kids mode', items: ['Kids mode: Settings > Profile > Kids mode turns the app into a child\'s version, with bigger, friendlier screens and simple starter ideas.', 'The AI follows child-safety rules: simple words, no adult topics, no personal data, and "ask a grown-up".', 'Admin, share links, incognito, Characters, Gems, Projects, files, web search and import are hidden for the child.', 'A parent PIN is needed to open Settings or to leave Kids mode (the Parent button at the top).'] },
         { v: '2026-12-12-q', d: '12 Dec 2026', t: 'Live voice chat', items: ['Live voice chat: the headset button opens a voice panel. You speak, and the reply is read aloud sentence by sentence while it is still being written.', 'Interrupt: tap Interrupt, or turn on Interrupt by speaking in Settings (headphones recommended) to talk over the reply.', 'Voice replies: in voice chat the AI answers in short spoken sentences with no lists or code.'] },
         { v: '2026-12-12-p', d: '12 Dec 2026', t: 'Translation: more', items: ['Gems, Characters, Projects and New character: hand-translated in every language.', 'Texts that fail to translate are tried again automatically.', 'A small globe with a number shows how many texts are still being translated.'] },
@@ -5110,6 +5111,52 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
 
     applyKids(true);
     paintKids();
+}
+
+/* ---------- Round 49: voice spectrum. Curved, moving lines replace the round orb in the live voice panel and animate the headset button while voice chat is on. ---------- */
+{
+    const st = document.createElement('style');
+    st.textContent = '.vo-wave{width:min(360px,100%);height:64px;display:block}#hf-btn canvas{width:24px;height:24px;display:block}';
+    document.head.append(st);
+    const cv = document.createElement('canvas'); cv.className = 'vo-wave'; cv.width = 720; cv.height = 128; cv.setAttribute('aria-hidden', 'true');
+    voOrb.style.display = 'none'; voOrb.after(cv);
+    const mini = document.createElement('canvas'); mini.width = 48; mini.height = 48; mini.setAttribute('aria-hidden', 'true');
+    const hfIcon = hfBtn.innerHTML;
+    const reduce = () => prefs.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // [frequency, speed, phase, alpha, width] for each curved line
+    const LINES = [[2.2, 2.6, 0, 1, 3], [3.4, -3.4, 1.7, 0.6, 2.4], [1.5, 1.9, 3.1, 0.4, 2], [4.6, -4.2, 4.4, 0.3, 1.6]];
+    let amp = 0.1, pulse = 0, lastSay = '', raf = 0;
+    function draw(ctx, w, h, t, a, color, lines, lw) {
+        ctx.clearRect(0, 0, w, h); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = color;
+        LINES.slice(0, lines).forEach(L => {
+            ctx.globalAlpha = L[3]; ctx.lineWidth = L[4] * lw; ctx.beginPath();
+            for (let x = 0; x <= w; x += 2) {
+                const u = x / w, env = Math.pow(Math.sin(Math.PI * u), 1.6);
+                const y = h / 2 + Math.sin(u * Math.PI * 2 * L[0] + t * L[1] + L[2]) * a * (h / 2 - 4 * lw) * env;
+                x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+            }
+            ctx.stroke();
+        });
+        ctx.globalAlpha = 1;
+    }
+    function frame(ms) {
+        raf = 0; if (!HF.on) return;
+        const t = ms / 1000, s = HF.state;
+        if (HF.say !== lastSay) { if (HF.say.length) pulse = 1; lastSay = HF.say; } // text from speech recognition = you are speaking
+        pulse *= 0.95;
+        const target = reduce() ? 0.25 : s === 'speaking' ? 0.5 + 0.3 * Math.abs(Math.sin(t * 6.3) * Math.sin(t * 2.1 + 1)) : s === 'thinking' ? 0.1 : 0.22 + 0.7 * pulse;
+        amp += (target - amp) * 0.12;
+        const speed = reduce() ? 0 : s === 'thinking' ? 0.5 : 1;
+        draw(cv.getContext('2d'), cv.width, cv.height, t * speed, amp, getComputedStyle(vo).getPropertyValue('--accent').trim() || '#0c7c75', 4, 1.6);
+        draw(mini.getContext('2d'), 48, 48, t * speed, Math.max(amp, 0.3), getComputedStyle(hfBtn).color, 3, 1);
+        raf = requestAnimationFrame(frame);
+    }
+    const _huW = hfUI;
+    hfUI = function () {
+        _huW();
+        if (HF.on) { if (!mini.isConnected) hfBtn.replaceChildren(mini); if (!raf) raf = requestAnimationFrame(frame); }
+        else if (mini.isConnected) { hfBtn.innerHTML = hfIcon; amp = 0.1; pulse = 0; }
+    };
 }
 
 /* ---------- boot ---------- */
