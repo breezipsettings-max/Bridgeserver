@@ -1841,7 +1841,8 @@ window.addEventListener('dragenter', e => { if (hasFiles(e)) { e.preventDefault(
 window.addEventListener('dragleave', e => { if (hasFiles(e)) { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('#drop').hidden = true; } });
 window.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
 window.addEventListener('drop', e => { if (hasFiles(e)) { e.preventDefault(); dragDepth = 0; $('#drop').hidden = true; addFiles([...e.dataTransfer.files]); } });
-window.addEventListener('beforeunload', () => { if (busy) abortCtl?.abort(); });
+let unloading = false;   // Round 55: set BEFORE the abort below, so a background Python job is not cancelled by a reload
+window.addEventListener('beforeunload', () => { unloading = true; if (busy) abortCtl?.abort(); });
 
 /* ---------- ChatGPT round: branch, read aloud, dictation, archive ---------- */
 function branchChat(m) {
@@ -4385,6 +4386,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-y', d: '12 Dec 2026', t: 'Python runs in the background', items: ['Python: runs now go on the server as background jobs, so a run keeps going if you reload or close the page.', 'Python: when you come back, the finished result is picked up and the AI carries on with it.', 'Python: the card shows when a run is waiting in line or the sandbox is waking up.', 'AI: told to use Python for calculations and data instead of working them out itself.'] },
         { v: '2026-12-12-x', d: '12 Dec 2026', t: 'Web reading fix', items: ['Fixed: after the AI read a web page with Python, the model sometimes sent back an empty reply because the result was full of link lists. Page results now print as readable text, and the AI is told to print only the text.', 'The AI now starts with a web search for news instead of one fixed home page.'] },
         { v: '2026-12-12-w', d: '12 Dec 2026', t: 'AI tools', items: ['Calculator: the AI uses a real calculator for exact arithmetic instead of guessing.', 'Time and date: the AI reads the real date and time (any time zone) and can count days between dates.', 'Notes: the AI can save, list and delete notes for you. You can also write them in Settings > Notes.', 'Reminders: the AI can set, list and cancel reminders. They notify you only while this page is open.', 'Each use shows as a small Tool card in the chat. Switch it off in Settings > AI tools. Off in Kids mode.'] },
         { v: '2026-12-12-v', d: '12 Dec 2026', t: 'Accounts and cloud backup', items: ['Settings > Privacy > Account: sign in with your email. You get a link (and sometimes a code) by email, no password.', 'Back up chats to my account: copies your chats and settings to your account, now or automatically. Restore them on another device, or delete your cloud data any time.', 'This is a one-way backup: this device stays the main copy, and chats are not merged live between devices. Locked chats, incognito chats, the PIN, pictures and file contents are never sent.'] },
@@ -4837,10 +4839,10 @@ let noteOutputs = function (c, files) {                     // remember the name
             stdin = a.split(/\s*[,;|\n]\s*/).join('\n') + '\n';
         }
         const ac = new AbortController(); btn._ac = ac; btn.textContent = tt('Stop');
-        const tm = setTimeout(() => ac.abort(), 120000);
+        const tm = setTimeout(() => ac.abort(), 270000);
         try {
-            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: src, stdin, inputs: collectInputs() }), signal: ac.signal });
-            const j = await r.json().catch(() => ({}));
+            const firstLine = out.firstChild, base = firstLine ? firstLine.textContent : '';
+            const { r, j } = await sbRun(src, stdin, collectInputs(), ac.signal, v => { const t = noteText(v); if (firstLine && firstLine.isConnected) firstLine.textContent = (t ? t + '\n' : base); });
             out.replaceChildren();
             if (!r.ok || !j.ok) { add(j.error || ('Request failed (' + r.status + ').'), 'e'); return; }
             if (j.blocked) { add('Not run: ' + j.blocked + '. Ask the AI to write it another way.', 'e'); return; }
@@ -4883,6 +4885,44 @@ let noteOutputs = function (c, files) {                     // remember the name
     };
     /* ---- Round 50: the AI runs Python itself (a ```python run block), sees the real output and carries on. Files the user attached go into in/. ---- */
     const b64u = s => btoa(unescape(encodeURIComponent(s)));
+    /* ---- Round 55: runs happen as BACKGROUND JOBS on the server. The page starts one, then asks how it is going; the job keeps running when the page is reloaded or closed, and the result is picked up again later. ---- */
+    window.addEventListener('pagehide', () => { unloading = true; }, { capture: true });   // (unloading itself is declared next to the beforeunload handler near the top: a reload aborts the request but must NOT cancel the job)
+    window.addEventListener('pageshow', () => { unloading = false; });
+    const noteText = v => !v ? '' : v.state === 'queued' ? (v.ahead ? tf('Waiting in line ({0} ahead)', v.ahead) : tt('Waiting for the sandbox…')) : (v.note ? tt(v.note) : '');
+    // Runs one program as a background job and waits for the answer: resolves { r, j } like the old single request did. resumeId picks up a job that was started before a reload.
+    async function sbRun(code, stdin, inputs, signal, onNote, resumeId, onId) {
+        const sleep = ms => new Promise((res, rej) => { const t = setTimeout(res, ms); if (signal) { if (signal.aborted) { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); } else signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); }, { once: true }); } });
+        let id = resumeId;
+        try {
+            if (!id) {
+                const r = await fetch('/api/sandbox/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs }), signal });
+                if (r.status === 404 || r.status === 405) {   // an older server without background runs: the old single request
+                    const r2 = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs }), signal });
+                    return { r: r2, j: await r2.json().catch(() => ({})) };
+                }
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok || !j.ok) return { r, j };
+                id = j.id; if (onId) onId(id);
+            }
+            let misses = 0, first = true;
+            for (;;) {
+                await sleep(first ? 600 : 1500); first = false;
+                let v;
+                try {
+                    const r = await fetch('/api/sandbox/job/' + id, { cache: 'no-store', signal });
+                    if (r.status === 404) return { r, j: { ok: false, gone: true, error: 'This run is no longer on the server (the service restarted, or the result expired).' } };
+                    if (r.status === 429) continue;
+                    v = await r.json(); misses = 0;
+                } catch (e) { if (e.name === 'AbortError') throw e; if (++misses > 25) throw e; continue; }
+                if (onNote) onNote(v);
+                if (v.state === 'done') return { r: { ok: true, status: 200 }, j: v.result || { ok: false, error: 'The run finished without a result.' } };
+                if (v.state === 'cancelled') return { r: { ok: true, status: 200 }, j: { ok: false, error: 'The run was cancelled.' } };
+            }
+        } catch (e) {
+            if (e.name === 'AbortError' && id && !unloading) fetch('/api/sandbox/job/' + id + '/cancel', { method: 'POST' }).catch(() => {});   // Stop pressed (or too slow): free the line. A reload leaves the job running.
+            throw e;
+        }
+    }
     function collectInputs() { // text files attached in this chat (newest win), up to 6 files and about 1.5 MB; the program finds them in in/
         const c = activeChat(), got = new Map();
         (c ? c.messages : []).forEach(m => (m.attachments || []).forEach(a => { if (a.kind === 'text' && typeof a.content === 'string' && a.name) got.set(a.name.replace(/[^\w.\- ]/g, '_').slice(0, 80), a.content); }));
@@ -4902,7 +4942,7 @@ let noteOutputs = function (c, files) {                     // remember the name
     buildMsg = function (m, streaming) {
         if (!m.tool) return _bm50.apply(this, arguments);
         const wrap = el('article', 'msg tool'); wrap.dataset.id = m.id;
-        const running = !!streaming && !m.toolMs && !m.toolOut;
+        const running = (!!streaming || !!m.jobId) && !m.toolMs && !m.toolOut;
         const d = el('details', 'tool-card' + (m.toolBad ? ' bad' : ''));
         d.open = running || (m.toolOut || '').length < 600;
         d.append(el('summary', null, '🐍 ' + (running ? tt('Python is running…') : tt(m.toolBad ? 'Python ran with an error' : 'Python ran automatically')) + (m.toolMs ? ' · ' + (m.toolMs / 1000).toFixed(1) + ' s' : '')));
@@ -4924,40 +4964,72 @@ let noteOutputs = function (c, files) {                     // remember the name
         out.push('Now carry on. Tell the user the answer in their language using only this real output. If it failed, fix the program and run it again. Do not repeat the whole program unless you are fixing it.');
         return out.join('\n\n');
     }
-    async function autoRun(chat, code) { // runs one program for the AI; returns false if the person stopped it
+    function applyResult(chat, tm, r, j) { // fills the tool message from the sandbox answer; returns the files made
+        let files = [];
+        delete tm.jobId;
+        if (!r.ok || !j.ok) {
+            tm.toolBad = true; tm.toolOut = j.error || ('Request failed (' + r.status + ').');
+            tm.text = '[Python result. The program could not be run: ' + tm.toolOut + ' Tell the user plainly. Do not invent any output.]';
+        } else if (j.blocked) {
+            tm.toolBad = true; tm.toolOut = 'Not run: ' + j.blocked;
+            tm.text = '[Python result. The program was NOT run: ' + j.blocked + '. Rewrite it without that and run it again.]';
+        } else {
+            SB.runs++; files = j.files || [];
+            tm.toolMs = j.ms || 1; tm.toolBad = !!(j.timedOut || j.exit);
+            tm.toolOut = cutMid([j.stdout ? j.stdout.replace(/\n$/, '') : '', j.stderr ? j.stderr.replace(/\n$/, '') : '', j.timedOut ? 'Stopped after the time limit.' : ''].filter(Boolean).join('\n') || '(nothing was printed)', 6000);
+            tm.text = resultText(j);
+            if (files.length) { files.forEach(blobUrl); toolFiles.set(tm.id, files); tm.toolFiles = files.map(f => f.name); noteOutputs(chat, files); }
+        }
+        return files;
+    }
+    const cardNote = (tm, v) => { const n = document.querySelector('[data-id="' + tm.id + '"] summary'); if (n) n.textContent = '\u{1F40D} ' + (noteText(v) || tt('Python is running…')); };
+    async function autoRun(chat, code) { // runs one program for the AI as a background job; returns false if the person stopped it
         const tm = { id: uid(), role: 'tool', tool: true, text: '', toolOut: '', toolBad: false, toolMs: 0, ts: Date.now() };
         chat.messages.push(tm);
         let node = buildMsg(tm, true); thread.append(node); scrollBottom(true);
         setBusy(true);
         const ac = new AbortController(); abortCtl = ac;
-        let stopped = false, files = [], slow = false;
-        const tmo = setTimeout(() => { slow = true; ac.abort(); }, 130000);
+        let stopped = false, slow = false;
+        const tmo = setTimeout(() => { slow = true; ac.abort(); }, 270000);
         try {
             wake();
-            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, inputs: collectInputs() }), signal: ac.signal });
-            const j = await r.json().catch(() => ({}));
-            if (!r.ok || !j.ok) {
-                tm.toolBad = true; tm.toolOut = j.error || ('Request failed (' + r.status + ').');
-                tm.text = '[Python result. The program could not be run: ' + tm.toolOut + ' Tell the user plainly. Do not invent any output.]';
-            } else if (j.blocked) {
-                tm.toolBad = true; tm.toolOut = 'Not run: ' + j.blocked;
-                tm.text = '[Python result. The program was NOT run: ' + j.blocked + '. Rewrite it without that and run it again.]';
-            } else {
-                SB.runs++; files = j.files || [];
-                tm.toolMs = j.ms || 1; tm.toolBad = !!(j.timedOut || j.exit);
-                tm.toolOut = cutMid([j.stdout ? j.stdout.replace(/\n$/, '') : '', j.stderr ? j.stderr.replace(/\n$/, '') : '', j.timedOut ? 'Stopped after the time limit.' : ''].filter(Boolean).join('\n') || '(nothing was printed)', 6000);
-                tm.text = resultText(j);
-                if (files.length) { files.forEach(blobUrl); toolFiles.set(tm.id, files); tm.toolFiles = files.map(f => f.name); noteOutputs(chat, files); }
-            }
+            const { r, j } = await sbRun(code, '', collectInputs(), ac.signal, v => cardNote(tm, v), null, id => { tm.jobId = id; saveChats(); });   // the job id is saved with the chat so a reload can pick the result up
+            applyResult(chat, tm, r, j);
         } catch (e) {
             if (e.name === 'AbortError' && !slow) stopped = true;
-            else { tm.toolBad = true; tm.toolOut = slow ? 'The sandbox took too long to answer.' : 'Could not reach the sandbox.'; tm.text = '[Python result. ' + tm.toolOut + ' Tell the user plainly. Do not invent any output.]'; }
+            else { delete tm.jobId; tm.toolBad = true; tm.toolOut = slow ? 'The sandbox took too long to answer.' : 'Could not reach the sandbox.'; tm.text = '[Python result. ' + tm.toolOut + ' Tell the user plainly. Do not invent any output.]'; }
         } finally { clearTimeout(tmo); if (abortCtl === ac) abortCtl = null; setBusy(false); }
+        if (stopped && unloading) return false;   // the page is closing: leave the saved job id alone, the result is picked up next time
         if (stopped) { chat.messages = chat.messages.filter(x => x !== tm); node.remove(); saveChats(); return false; }
         const fresh = buildMsg(tm, false); node.replaceWith(fresh); node = fresh;
         chat.updated = Date.now(); saveChats();
         return true;
     }
+    // After a reload: runs that were still going on the server are picked up. The result is filled in, and if that chat is open the AI carries on with it.
+    async function finishPending(chat, tm) {
+        const live = activeChat() === chat && !busy, ac = new AbortController();
+        if (live) { setBusy(true); abortCtl = ac; }
+        let stopped = false, timedOut = false;
+        const tmo = setTimeout(() => { timedOut = true; ac.abort(); }, 270000);
+        try {
+            const { r, j } = await sbRun(null, '', [], ac.signal, v => cardNote(tm, v), tm.jobId);
+            applyResult(chat, tm, r, j);
+        } catch (e) {
+            if (e.name === 'AbortError' && !unloading && live && !timedOut) stopped = true;
+            if (!unloading) { delete tm.jobId; tm.toolBad = true; tm.toolOut = stopped ? 'Stopped.' : 'Could not reach the sandbox.'; tm.text = '[Python result. ' + (stopped ? 'The person stopped the run.' : 'The result could not be fetched.') + ' Tell the user plainly. Do not invent any output.]'; }
+            else return;
+        } finally { clearTimeout(tmo); if (live) { if (abortCtl === ac) abortCtl = null; setBusy(false); } }
+        const nd = document.querySelector('[data-id="' + tm.id + '"]'); if (nd) nd.replaceWith(buildMsg(tm, false));
+        chat.updated = Date.now(); saveChats();
+        const lastMsg = chat.messages[chat.messages.length - 1];
+        if (!stopped && lastMsg === tm && activeChat() === chat && !busy && !prefs.kids) { toast(tt('Your Python run finished while you were away. The AI is carrying on.'), 5000); try { await generate(chat); } catch (e) { setBusy(false); } }
+    }
+    async function resumePy() {
+        const pend = [];
+        chats.forEach(c => (c.messages || []).forEach(m => { if (m.tool && m.jobId && !m.toolMs && !m.toolOut) pend.push([c, m]); }));
+        for (const [c, m] of pend) await finishPending(c, m);
+    }
+    status.then(on => { if (on) setTimeout(() => { resumePy().catch(() => {}); }, 900); });
     async function agentLoop(chat, inner) {
         for (let guard = 0; guard < MAX_AUTO + 1; guard++) {
             if (!SB.on || prefs.pyAuto === false || prefs.kids || activeChat() !== chat) return;
@@ -5011,7 +5083,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         return [
             'PYTHON SANDBOX: you can run Python 3' + (info && info.python ? ' (' + info.python + ')' : '') + ' on a separate sandbox server (about ' + secs + ' seconds per run, nobody can type into it).',
             auto
-                ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for things you can answer directly. A plain ```python block is only shown with a Run button for the user.'
+                ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Do not work out calculations, counts, sorting, dates or data in your head: run Python and quote only its real output. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for plain knowledge, writing or advice that needs no computing. A run goes on in the background on the server, so it also survives a page reload. A plain ```python block is only shown with a Run button for the user.'
                 : 'Python blocks get a Run button for the user. You cannot run code yourself: after a Python block never write that you are running it, never write what it prints and never invent output. Tell the user to press Run; the real output appears under the block, labelled Output.',
             'PROGRAM RULES: input() has no keyboard. For a game or a program that asks questions, NEVER pretend to play it and never write made-up turns or output: either write a version that plays itself (random or scripted choices, printing every step), or tell the user to press Run and type the answers when asked (the page feeds them to input() in order). The value of the last line is printed automatically, like a notebook. Save files in the folder out/ (it exists), for example out/report.docx; they appear in the Outputs panel as downloads. Charts: plt.savefig("out/chart.png") (plt.show() is saved automatically too). Text files the user attached in this chat are in the folder in/ under the same names. INSTALLED: ' + lib + '. Not installed: tensorflow, torch, opencv. Not allowed: subprocess, socket, ctypes, eval, exec, getattr, os.system, os.environ, importing the service\'s own files, and files outside in/ and out/.',
             'INTERNET from Python (public websites on ports 80 and 443 only; text only, no JavaScript, no logins): import web, then web.search("words") gives a list of {title, url, snippet}; web.research("question", pages=3) searches, opens the best pages and prints their text; web.text(url) gives the text of one page (HTML, text, JSON or PDF; print(web.text(url)) is the simplest way); web.read(url) returns a dict with title, text and links, so print only what you need, for example print(page["text"]), never the whole dict; web.json(url) reads a public JSON API; web.save(url, "name.png") downloads a file into out/. THIS IS YOUR ONLY WAY TO USE THE INTERNET: you cannot browse or search by yourself, so never say you searched, looked something up or checked online unless you ran one of these in a ```python run block and are quoting its real output. When the user asks you to search, or needs current or checkable facts (news, prices, versions, weather, who holds a job now, anything that may have changed), FIRST run web.research("short query") (or web.search, then print(web.text(url)) for the best result); for news start with web.research, not with one fixed home page; and answer only from what it printed, never from memory, and give the web addresses you used. Some sites refuse automated visitors: if a page is blocked or empty say so honestly and try another source. Never make up what a page says.'
