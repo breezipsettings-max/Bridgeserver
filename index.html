@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cluster Sync Engine</title>
 <meta name="description" content="Cluster Sync Engine AI: a free AI chat site with several models, memory, voice, file reading and private chats.">
 <meta property="og:type" content="website">
@@ -417,6 +417,38 @@ body.incog .composer { outline: 2px solid var(--ink); outline-offset: -2px; }
 .followups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .followups button { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 6px 12px; font-size: 13px; color: var(--ink); text-align: left; }
 .followups button:hover { background: var(--raised); border-color: var(--accent); }
+</style>
+<style id="mobile-css">
+/* Round 32: mobile support */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
+.composer-wrap { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.top { padding-top: calc(10px + env(safe-area-inset-top)); }
+@media (max-width: 820px) {
+  .side { padding-left: env(safe-area-inset-left); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  input, textarea, select { font-size: 16px !important; }
+  .top { padding-left: 10px; padding-right: 10px; gap: 6px; }
+  .composer-wrap { padding-left: 10px; padding-right: 10px; }
+  .toasts { bottom: calc(88px + env(safe-area-inset-bottom)); max-width: calc(100vw - 20px); }
+  #activity { width: 100vw; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .prose pre, .prose table { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .prose img { max-width: 100%; height: auto; }
+  .prose { overflow-wrap: anywhere; }
+  .gem-card small { max-width: 160px; }
+  .gem-label { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 600px) {
+  dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  #settings { width: 100vw; height: 100dvh; max-height: none; }
+  .bubble { max-width: 96%; }
+  .set-main { padding-left: 14px; padding-right: 14px; }
+}
+@media (pointer: coarse) {
+  .icon-btn { min-width: 40px; min-height: 40px; }
+  .actions .icon-btn, .uactions .icon-btn { min-width: 36px; min-height: 36px; }
+  .chat-row, .tab, .menu-item, .pmenu button { min-height: 44px; }
+}
+@media (max-height: 480px) and (orientation: landscape) { .empty { padding-top: 2vh; } .composer-wrap { padding-bottom: 6px; } }
 </style>
 </head>
 <body>
@@ -3711,6 +3743,37 @@ renderAct = function (force) {
     steps.forEach(s => { const r = el('div', 'prog-step ' + s.s); r.append(el('i', 'prog-dot'), el('span', null, s.t)); list.append(r); });
     box.querySelector('small.sub').before(list);
 };
+
+/* ----- Round 32: mobile gestures and keyboard ----- */
+{
+    const coarse = matchMedia('(pointer: coarse)'), narrow = matchMedia('(max-width: 820px)');
+    let x0 = 0, y0 = 0, t0 = 0, tracking = false;
+    document.addEventListener('touchstart', e => {
+        if (!narrow.matches || e.touches.length !== 1) { tracking = false; return; }
+        const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; t0 = Date.now();
+        // only start an open-swipe from the left edge; a close-swipe from anywhere while the sidebar is open
+        tracking = appEl.classList.contains('open') || x0 < 24;
+        if (e.target.closest && e.target.closest('pre, table, textarea, input, .tabs, dialog[open]')) tracking = false;
+    }, { passive: true });
+    document.addEventListener('touchend', e => {
+        if (!tracking) return; tracking = false;
+        const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+        if (Date.now() - t0 > 600 || Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+        if (dx > 0 && !appEl.classList.contains('open') && x0 < 24) appEl.classList.add('open');
+        else if (dx < 0 && appEl.classList.contains('open')) appEl.classList.remove('open');
+    }, { passive: true });
+    // keep the newest text visible when the on-screen keyboard opens
+    if (window.visualViewport) {
+        let last = visualViewport.height;
+        visualViewport.addEventListener('resize', () => {
+            const h = visualViewport.height;
+            if (coarse.matches && h < last - 80 && document.activeElement === input) {
+                scrollEl.scrollTop = scrollEl.scrollHeight;
+            }
+            last = h;
+        });
+    }
+}
 
 /* ---------- boot ---------- */
 applyTheme();
