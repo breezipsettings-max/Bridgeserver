@@ -97,7 +97,13 @@ button { cursor: pointer; }
 .conn.on i { background: var(--accent); }
 .scrim { display: none; }
 
-.main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100dvh; min-width: 0; position: relative; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 100dvh; min-width: 0; max-width: 100vw; position: relative; }
+.main > * { min-width: 0; max-width: 100%; }
+html, body { max-width: 100%; overflow-x: hidden; }
+.scroll { overflow-x: hidden; }
+.thread, .msg, .prose, .code, .tool-card, .composer, .composer-wrap, .top { min-width: 0; max-width: 100%; }
+.prose img, .prose video, .prose svg { max-width: 100%; height: auto; }
+.prose { overflow-wrap: anywhere; }
 .top { display: flex; align-items: center; gap: 10px; padding: 10px 16px; min-height: 52px; }
 .top h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .usage { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
@@ -4379,6 +4385,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-u', d: '12 Dec 2026', t: 'Phone fit and empty replies', items: ['Phones: the page is no longer wider than the screen. The top bar, messages, code blocks and the message box now stay inside it, so you do not need to zoom out.', 'The page now reads your real screen size (small phone, phone, tablet) and tightens the buttons on narrow screens so Web, Think and the model name are shown in full.', 'Fixed: after the AI ran Python, the model sometimes sent back an empty reply. The page now asks again once or twice with a shorter result before showing an error.'] },
         { v: '2026-12-12-t', d: '12 Dec 2026', t: 'Python agent, internet and tasks', items: ['Python: the AI can now run a short program by itself, read the real output and carry on (Settings > Your AI > Let the AI run Python by itself). Each run shows as a small Python card in the chat.', 'Internet from Python: web.search, web.research, web.read, web.json and web.save. The AI is told to use them for current facts and to give the addresses it used.', 'Better Python: the last value prints like a notebook, charts are saved even when the program calls plt.show(), 30 seconds per run, more libraries (SciPy, scikit-learn, SymPy, seaborn, PDF reading and more), and text files you attach are available to the program in the folder in/.', 'Progress panel: the AI\'s task list (done, doing, still to do) is saved with the chat. Click a task to change it, or clear the list.', 'New Outputs list in the panel: files Python made, with download buttons while the page stays open.', 'Used in this session now also counts Python runs and files made. The panel updates by itself again (it used to lose the Progress box on the first refresh).'] },
         { v: '2026-12-12-s', d: '12 Dec 2026', t: 'Voice spectrum', items: ['Live voice chat: the round orb is now a set of curved lines that move up and down, and the headset button shows the same moving lines while voice chat is on.', 'The lines rise when you speak, move lively while the AI speaks, and calm down while it thinks.'] },
         { v: '2026-12-12-r', d: '12 Dec 2026', t: 'Kids mode', items: ['Kids mode: Settings > Profile > Kids mode turns the app into a child\'s version, with bigger, friendlier screens and simple starter ideas.', 'The AI follows child-safety rules: simple words, no adult topics, no personal data, and "ask a grown-up".', 'Admin, share links, incognito, Characters, Gems, Projects, files, web search and import are hidden for the child.', 'A parent PIN is needed to open Settings or to leave Kids mode (the Parent button at the top).'] },
@@ -4884,7 +4891,7 @@ let noteOutputs = function (c, files) {                     // remember the name
     const cutMid = (s, n) => s.length <= n ? s : s.slice(0, Math.round(n * 0.6)) + '\n…[' + (s.length - n) + ' characters left out]…\n' + s.slice(-Math.round(n * 0.4));
     const toolFiles = new Map(); // files from automatic runs: message id -> files (they live until the page is reloaded)
     const MAX_AUTO = 4;          // automatic runs after one message of the person
-    let agentN = 0, claimN = 0;
+    let agentN = 0, claimN = 0, emptyN = 0;
     const st2 = document.createElement('style');
     st2.textContent = '.msg.tool{margin:-12px 0 22px}.tool-card{border:1px solid var(--line);border-radius:var(--r-md);background:var(--raised);font-size:13.5px}.tool-card>summary{cursor:pointer;padding:8px 12px;color:var(--muted);list-style:none}.tool-card>summary::before{content:"\\25B8  "}.tool-card[open]>summary::before{content:"\\25BE  "}.tool-card pre{margin:0;padding:4px 12px 10px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 var(--mono,ui-monospace,monospace);max-height:320px;overflow:auto}.tool-card.bad>summary{color:var(--danger)}.tool-card .run-files{padding-top:0}.tool-note{padding:0 12px 10px;color:var(--muted);font-size:12px}';
     document.head.appendChild(st2);
@@ -4952,6 +4959,13 @@ let noteOutputs = function (c, files) {                     // remember the name
         for (let guard = 0; guard < MAX_AUTO + 1; guard++) {
             if (!SB.on || prefs.pyAuto === false || prefs.kids || activeChat() !== chat) return;
             const m = chat.messages[chat.messages.length - 1];
+            const prev = chat.messages[chat.messages.length - 2];
+            if (m && m.role === 'assistant' && !m.text && !m.stopped && m.error && prev && prev.tool && emptyN < 2) { // the model said nothing after the Python result: ask again, with a shorter result the second time
+                emptyN++;
+                prev.text = cutMid(prev.text.replace(/\n\nNow carry on\.[\s\S]*$/, ''), emptyN === 1 ? 3500 : 1500) + '\n\nNow write your answer to the user in plain words, using only this real output. Do not leave the reply empty.';
+                chat.messages.pop(); const dead = $('[data-id="' + m.id + '"]'); if (dead) dead.remove(); saveChats();
+                await inner.call(null, chat); continue;
+            }
             if (!m || m.role !== 'assistant' || m.error || m.stopped || !m.text) return;
             const run = firstRun(m.text);
             if (!run) { // the AI says it searched the web but wrote no program: nothing was searched, so say so and make it do it for real (once)
@@ -4976,7 +4990,7 @@ let noteOutputs = function (c, files) {                     // remember the name
     const _gen50 = generate;
     generate = async function (chat) {
         const last = chat.messages[chat.messages.length - 1];
-        if (last && last.role === 'user') { agentN = 0; claimN = 0; }            // a new message from the person: the automatic runs start counting again
+        if (last && last.role === 'user') { agentN = 0; claimN = 0; emptyN = 0; }            // a new message from the person: the automatic runs start counting again
         await _gen50.apply(this, arguments);
         try { await agentLoop(chat, _gen50); } catch (e) { setBusy(false); }
         try { syncTasks(chat); } catch (e) {}
@@ -5432,6 +5446,35 @@ extraSystem = function () {
         const _osA = openSettings;
         openSettings = function () { _osA.apply(this, arguments); $('#set-pyauto').checked = prefs.pyAuto !== false; $('#row-pyauto').hidden = !SB.on; };
     }
+}
+
+/* ----- Round 51: phone auto-fit. Reads the real screen size and keeps the page inside it (no sideways scrolling, no zooming out by hand). ----- */
+{
+    const root = document.documentElement;
+    let lastW = 0, lastH = 0, tmr = 0;
+    function fitScreen() {
+        const vv = window.visualViewport;
+        const w = Math.round((vv && vv.width) || window.innerWidth || root.clientWidth);
+        const h = Math.round((vv && vv.height) || window.innerHeight || root.clientHeight);
+        if (w === lastW && h === lastH) return;
+        lastW = w; lastH = h;
+        const size = w < 340 ? 'xs' : w < 400 ? 'sm' : w < 600 ? 'md' : w < 900 ? 'lg' : 'xl';
+        root.dataset.screen = size;                                         // xs < 340, sm < 400, md < 600 (most phones), lg < 900 (tablets), xl
+        root.classList.toggle('narrow', w < 400);
+        root.classList.toggle('phone', w < 600);
+        if (document.scrollingElement && document.scrollingElement.scrollLeft) document.scrollingElement.scrollLeft = 0;   // undo any sideways drift
+    }
+    const later = () => { clearTimeout(tmr); tmr = setTimeout(fitScreen, 60); };
+    window.addEventListener('resize', later);
+    window.addEventListener('orientationchange', later);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', later);
+    window.addEventListener('scroll', () => { if (document.scrollingElement && document.scrollingElement.scrollLeft) document.scrollingElement.scrollLeft = 0; }, { passive: true });
+    const st = document.createElement('style');
+    st.textContent = 'html.phone .comp-row{gap:2px}html.phone #mic-more{min-width:26px;width:26px}html.phone #mic,html.phone #hf-btn{min-width:36px;width:36px}html.phone .comp-row .chip{padding-left:7px;padding-right:7px}'
+        + 'html.narrow .top{gap:2px}html.narrow .top .icon-btn{min-width:34px;width:34px}html.narrow .usage{font-size:11.5px}'
+        + 'html[data-screen="xs"] .thread{padding-left:12px;padding-right:12px}html[data-screen="xs"] .top .icon-btn{min-width:30px;width:30px}html[data-screen="xs"] .usage{display:none}';
+    document.head.appendChild(st);
+    fitScreen();
 }
 
 /* ---------- boot ---------- */
