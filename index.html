@@ -4385,6 +4385,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-w', d: '12 Dec 2026', t: 'AI tools', items: ['Calculator: the AI uses a real calculator for exact arithmetic instead of guessing.', 'Time and date: the AI reads the real date and time (any time zone) and can count days between dates.', 'Notes: the AI can save, list and delete notes for you. You can also write them in Settings > Notes.', 'Reminders: the AI can set, list and cancel reminders. They notify you only while this page is open.', 'Each use shows as a small Tool card in the chat. Switch it off in Settings > AI tools. Off in Kids mode.'] },
         { v: '2026-12-12-v', d: '12 Dec 2026', t: 'Accounts and cloud backup', items: ['Settings > Privacy > Account: sign in with your email. You get a link (and sometimes a code) by email, no password.', 'Back up chats to my account: copies your chats and settings to your account, now or automatically. Restore them on another device, or delete your cloud data any time.', 'This is a one-way backup: this device stays the main copy, and chats are not merged live between devices. Locked chats, incognito chats, the PIN, pictures and file contents are never sent.'] },
         { v: '2026-12-12-u', d: '12 Dec 2026', t: 'Phone fit and empty replies', items: ['Phones: the page is no longer wider than the screen. The top bar, messages, code blocks and the message box now stay inside it, so you do not need to zoom out.', 'The page now reads your real screen size (small phone, phone, tablet) and tightens the buttons on narrow screens so Web, Think and the model name are shown in full.', 'Fixed: after the AI ran Python, the model sometimes sent back an empty reply. The page now asks again once or twice with a shorter result before showing an error.'] },
         { v: '2026-12-12-t', d: '12 Dec 2026', t: 'Python agent, internet and tasks', items: ['Python: the AI can now run a short program by itself, read the real output and carry on (Settings > Your AI > Let the AI run Python by itself). Each run shows as a small Python card in the chat.', 'Internet from Python: web.search, web.research, web.read, web.json and web.save. The AI is told to use them for current facts and to give the addresses it used.', 'Better Python: the last value prints like a notebook, charts are saved even when the program calls plt.show(), 30 seconds per run, more libraries (SciPy, scikit-learn, SymPy, seaborn, PDF reading and more), and text files you attach are available to the program in the folder in/.', 'Progress panel: the AI\'s task list (done, doing, still to do) is saved with the chat. Click a task to change it, or clear the list.', 'New Outputs list in the panel: files Python made, with download buttons while the page stays open.', 'Used in this session now also counts Python runs and files made. The panel updates by itself again (it used to lose the Progress box on the first refresh).'] },
@@ -5643,6 +5644,227 @@ extraSystem = function () {
     };
     paint(); fromHash();
     window.addEventListener('hashchange', fromHash);
+}
+
+/* ----- Round 53: built-in AI tools (calculator, time and date, notes, reminders). The AI writes a ```tool block with one JSON object per line; the page runs it on THIS device and sends the REAL result back as a hidden message, like the Python agent (round 50). No server and no account needed. Off in Kids mode. ----- */
+{
+    const MAX_TOOLS = 4, MAX_NOTES = 200;
+    const toolsOn = () => prefs.toolsOn !== false && !prefs.kids;
+    const noteList = () => Array.isArray(prefs.notes) ? prefs.notes : (prefs.notes = []);
+    const clip = (t, n) => { t = String(t == null ? '' : t); return t.length > n ? t.slice(0, n) + '…' : t; };
+
+    // ---- calculator: a small parser, no eval
+    function calc(src) {
+        src = String(src || '').trim().replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/\*\*/g, '^');
+        if (!src) throw new Error('empty expression');
+        if (src.length > 300) throw new Error('expression too long');
+        const toks = []; const re = /\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)|([a-z_][a-z0-9_]*)|([-+*\/^%(),]))/gy; let m, pos = 0;
+        while (pos < src.length && (re.lastIndex = pos, m = re.exec(src))) { pos = re.lastIndex; toks.push(m[1] !== undefined ? { n: parseFloat(m[1]) } : m[2] ? { id: m[2].toLowerCase() } : { op: m[3] }); }
+        if (src.slice(pos).trim()) throw new Error('unexpected "' + src.slice(pos).trim().slice(0, 12) + '"');
+        let i = 0;
+        const peek = () => toks[i], take = () => toks[i++];
+        const isOp = o => peek() && peek().op === o;
+        const fact = x => { if (x < 0 || x !== Math.floor(x) || x > 170) throw new Error('fact needs a whole number from 0 to 170'); let r = 1; for (let k = 2; k <= x; k++) r *= k; return r; };
+        const FN = { sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, ln: Math.log, log: Math.log10, log10: Math.log10, log2: Math.log2, exp: Math.exp, sign: Math.sign, fact, rad: x => x * Math.PI / 180, deg: x => x * 180 / Math.PI, round: (x, d) => { const k = Math.pow(10, d || 0); return Math.round(x * k) / k; }, min: Math.min, max: Math.max, pow: Math.pow };
+        const CONST = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI };
+        function expr() { let v = term(); while (isOp('+') || isOp('-')) { const o = take().op, r = term(); v = o === '+' ? v + r : v - r; } return v; }
+        function term() { let v = unary(); while (isOp('*') || isOp('/') || isOp('%')) { const o = take().op, r = unary(); v = o === '*' ? v * r : o === '/' ? v / r : v % r; } return v; }
+        function unary() { if (isOp('-')) { take(); return -unary(); } if (isOp('+')) { take(); return unary(); } return power(); }
+        function power() { const b = atom(); if (isOp('^')) { take(); return Math.pow(b, unary()); } return b; }
+        function atom() {
+            const t = take();
+            if (!t) throw new Error('the expression ends too early');
+            if (t.n !== undefined) return t.n;
+            if (t.op === '(') { const v = expr(); if (!isOp(')')) throw new Error('missing )'); take(); return v; }
+            if (t.id) {
+                if (isOp('(')) {
+                    take(); const args = [];
+                    if (!isOp(')')) { args.push(expr()); while (isOp(',')) { take(); args.push(expr()); } }
+                    if (!isOp(')')) throw new Error('missing ) after ' + t.id); take();
+                    if (!Object.prototype.hasOwnProperty.call(FN, t.id)) throw new Error('unknown function ' + t.id);
+                    return FN[t.id].apply(null, args);
+                }
+                if (Object.prototype.hasOwnProperty.call(CONST, t.id)) return CONST[t.id];
+                throw new Error('unknown name ' + t.id);
+            }
+            throw new Error('unexpected "' + t.op + '"');
+        }
+        const v = expr();
+        if (i < toks.length) throw new Error('unexpected "' + (toks[i].op || toks[i].id || toks[i].n) + '"');
+        if (typeof v !== 'number' || !isFinite(v)) throw new Error('the result is not a finite number (division by zero or too large)');
+        return v;
+    }
+    const fmtNum = v => String(parseFloat(v.toPrecision(14)));
+
+    // ---- time and date
+    function timeInfo(zone) {
+        const d = new Date(), tz = zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+        let s; try { s = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' }).format(d); } catch (e) { throw new Error('unknown time zone "' + clip(zone, 40) + '" (use a name like Europe/Paris)'); }
+        return s + ' [' + tz + '], UTC: ' + d.toISOString();
+    }
+    const dayN = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim()); if (!m) throw new Error('dates must look like 2026-12-25'); const t = Date.UTC(+m[1], +m[2] - 1, +m[3]); if (new Date(t).getUTCDate() !== +m[3]) throw new Error('"' + s + '" is not a real date'); return t / 86400000; };
+    const dayStr = n => { const d = new Date(n * 86400000); return d.toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ' (' + d.toISOString().slice(0, 10) + ')'; };
+    function dateInfo(p) {
+        const t = new Date(), today = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / 86400000;
+        const from = p.from ? dayN(p.from) : today;
+        if (p.to) { const to = dayN(p.to); return dayStr(from) + ' to ' + dayStr(to) + ': ' + (to - from) + ' days (' + (Math.round((to - from) / 7 * 10) / 10) + ' weeks)'; }
+        if (p.add_days != null) { const n = Number(p.add_days); if (!isFinite(n) || Math.abs(n) > 3660000) throw new Error('add_days must be a number'); return dayStr(from) + ' + ' + n + ' days = ' + dayStr(from + Math.round(n)); }
+        return dayStr(from);
+    }
+
+    // ---- notes and reminders (the same lists as Settings)
+    const findBy = (list, id) => { id = String(id || '').trim(); if (id.length < 3) return null; const hit = list.filter(x => String(x.id).startsWith(id)); return hit.length === 1 ? hit[0] : null; };
+    function runTool(p) {
+        if (!p || typeof p !== 'object') throw new Error('not a JSON object');
+        switch (String(p.tool || '').toLowerCase()) {
+            case 'calc': case 'calculator': return { n: 'calc', line: clip(p.expr, 120) + ' = ' + fmtNum(calc(p.expr)) };
+            case 'time': return { n: 'time', line: timeInfo(p.zone) };
+            case 'date': return { n: 'date', line: dateInfo(p) };
+            case 'note_add': {
+                const t = String(p.text || '').trim(); if (!t) throw new Error('the note is empty');
+                if (noteList().length >= MAX_NOTES) throw new Error('the notes box is full (' + MAX_NOTES + ' notes)');
+                const n = { id: uid(), text: t.slice(0, 500), ts: Date.now() }; noteList().push(n); savePrefs(); renderNotes();
+                return { n: 'note', line: 'saved note ' + n.id + ': ' + clip(n.text, 200) };
+            }
+            case 'note_list': {
+                const q = String(p.q || p.query || '').toLowerCase().trim();
+                const l = noteList().filter(n => !q || n.text.toLowerCase().includes(q)).slice(-50);
+                return { n: 'note', line: l.length ? l.length + ' note(s):\n' + l.map(n => '- ' + n.id + ' (' + new Date(n.ts).toISOString().slice(0, 10) + '): ' + clip(n.text, 300)).join('\n') : (q ? 'no note contains "' + clip(q, 40) + '"' : 'there are no notes yet') };
+            }
+            case 'note_delete': {
+                const n = findBy(noteList(), p.id); if (!n) throw new Error('no single note matches that id (use note_list to see the ids)');
+                prefs.notes = noteList().filter(x => x !== n); savePrefs(); renderNotes();
+                return { n: 'note', line: 'deleted note ' + n.id + ': ' + clip(n.text, 100) };
+            }
+            case 'remind': {
+                const text = String(p.text || '').trim(); if (!text) throw new Error('the reminder has no text');
+                let at;
+                if (p.in_minutes != null) { const m = Number(p.in_minutes); if (!isFinite(m) || m < 1 || m > 43200) throw new Error('in_minutes must be from 1 to 43200'); at = Date.now() + m * 60000; }
+                else if (p.at) { at = new Date(String(p.at)).getTime(); if (!isFinite(at)) throw new Error('"at" must look like 2026-12-13T09:30'); if (at < Date.now() + 30000) throw new Error('that time is already past; use a later time'); if (at > Date.now() + 366 * 86400000) throw new Error('too far ahead (one year at most)'); }
+                else throw new Error('give in_minutes or at');
+                if (remList().length >= 50) throw new Error('too many reminders waiting (50)');
+                addReminder(text, at);
+                return { n: 'reminder', line: 'reminder set for ' + fmtAt(at) + ': ' + clip(text, 120) + '. It notifies only while this page stays open.' };
+            }
+            case 'reminders': {
+                const l = remList().slice().sort((a, b) => a.at - b.at);
+                return { n: 'reminder', line: l.length ? l.length + ' waiting:\n' + l.map(r => '- ' + r.id + ' at ' + fmtAt(r.at) + ': ' + clip(r.text, 120)).join('\n') : 'no reminders are waiting' };
+            }
+            case 'remind_cancel': {
+                const r = findBy(remList(), p.id); if (!r) throw new Error('no single reminder matches that id (use reminders to see the ids)');
+                prefs.reminders = remList().filter(x => x !== r); savePrefs(); renderRem();
+                return { n: 'reminder', line: 'cancelled the reminder: ' + clip(r.text, 100) };
+            }
+        }
+        throw new Error('unknown tool "' + clip(p.tool, 30) + '"');
+    }
+    const BLOCK_RE = /```tool[^\n]*\n([\s\S]*?)```/g;
+    function parseCalls(text) {
+        const calls = []; let end = 0, m; BLOCK_RE.lastIndex = 0;
+        while ((m = BLOCK_RE.exec(text || ''))) {
+            end = m.index + m[0].length;
+            m[1].split('\n').map(l => l.trim()).filter(Boolean).forEach(l => { if (calls.length < MAX_TOOLS) { let o = null, err = ''; try { o = JSON.parse(l); } catch (e) { err = 'could not read this line as JSON'; } calls.push({ o, err, raw: l }); } });
+        }
+        return { calls, end };
+    }
+    function runAll(calls) {
+        const lines = [], names = new Set(); let bad = 0;
+        calls.forEach((c, k) => {
+            try { if (c.err) throw new Error(c.err); const r = runTool(c.o); names.add(r.n); lines.push((k + 1) + '. ' + r.line); }
+            catch (e) { bad++; if (c.o && c.o.tool) names.add(String(c.o.tool).slice(0, 20)); lines.push((k + 1) + '. FAILED (' + clip(c.o && c.o.tool || c.raw, 40) + '): ' + e.message); }
+        });
+        return { out: lines.join('\n'), names: [...names].join(', '), bad };
+    }
+
+    // ---- the loop: after a reply, run its tool block, send the real results, let the AI carry on
+    let toolN = 0;
+    const _gen53 = generate;
+    generate = async function (chat) {
+        const last = chat.messages[chat.messages.length - 1];
+        if (last && last.role === 'user') toolN = 0;
+        await _gen53.apply(this, arguments);
+        try {
+            for (let g = 0; g < MAX_TOOLS + 1; g++) {
+                if (!toolsOn() || activeChat() !== chat) return;
+                const m = chat.messages[chat.messages.length - 1];
+                if (!m || m.role !== 'assistant' || m.error || m.stopped || !m.text) return;
+                const pc = parseCalls(m.text); if (!pc.calls.length) return;
+                if (toolN >= MAX_TOOLS) { toast(tt('The AI wanted to use another tool. Send a message to go on.'), 6000); return; }
+                toolN++;
+                m.text = m.text.slice(0, pc.end).replace(/\s+$/, '');   // anything after the block could only be a guess at the result
+                const node = $('[data-id="' + m.id + '"]'); if (node) paintAssistant(node, m, false);
+                const r = runAll(pc.calls);
+                const tm = { id: uid(), role: 'tool', tool: true, local: true, toolBad: r.bad > 0, toolNames: r.names, toolOut: r.out,
+                    text: '[Tool results. The site ran your tool calls just now on the user\'s device; everything below is REAL.]\n' + r.out + '\n\nNow carry on. Answer the user in their language using only these real results' + (r.bad ? '; fix a failed call and try once more if it matters' : '') + '. Do not call a tool again unless you really need to.', ts: Date.now() };
+                chat.messages.push(tm); thread.append(buildMsg(tm, false)); scrollBottom(true);
+                chat.updated = Date.now(); saveChats();
+                await _gen53.call(null, chat);
+            }
+        } catch (e) { setBusy(false); }
+    };
+    const _bm53 = buildMsg;
+    buildMsg = function (m, streaming) {
+        if (!(m && m.tool && m.local)) return _bm53.apply(this, arguments);
+        const wrap = el('article', 'msg tool'); wrap.dataset.id = m.id;
+        const d = el('details', 'tool-card' + (m.toolBad ? ' bad' : ''));
+        d.open = (m.toolOut || '').length < 600;
+        d.append(el('summary', null, '🧰 ' + tt(m.toolBad ? 'Tool problem' : 'Tool used') + (m.toolNames ? ': ' + m.toolNames : '')));
+        if (m.toolOut) d.append(el('pre', null, m.toolOut));
+        wrap.append(d); return wrap;
+    };
+    const _rm53 = renderMarkdown;
+    renderMarkdown = function (node, text, final) {   // the tool block is plumbing: the person sees the card, not the JSON
+        let t = String(text || '');
+        if (/```tool|`{1,3}(?:t|to|too)?$/.test(t)) {
+            t = t.replace(/```tool[^\n]*\n[\s\S]*?```/g, '').replace(/```tool[\s\S]*$/, '');
+            if (!final) t = t.replace(/`{1,3}(?:t|to|too)?$/, '');
+            t = t.replace(/\n{3,}/g, '\n\n').trim();
+        }
+        return _rm53.call(this, node, t, final);
+    };
+
+    // ---- the AI is told about the tools (project rule: interface and AI)
+    const _es53 = extraSystem;
+    extraSystem = function () {
+        const s = _es53();
+        if (!toolsOn()) return s;
+        const n = noteList().length;
+        const t = [
+            'TOOLS (run by the site on the user\'s device, so the result is REAL): to use one, write a code block whose first line is ```tool and put ONE JSON object per line inside (up to 4 lines), then END your reply right after the block. The site runs it and sends you the real results as the next message, and then you answer in the user\'s language. Anything you write after the block is thrown away. Never write what a tool returns before you have seen it, and never say you saved a note or set a reminder unless a tool result confirmed it. Use a tool only when it helps; a plain question needs none.',
+            'Tools: {"tool":"calc","expr":"(12.5*8)/3^2"} (+ - * / ^ % and parentheses; functions sqrt cbrt abs floor ceil round(x,d) sin cos tan asin acos atan ln log log2 exp min max pow fact rad deg; constants pi e; % is the REMAINDER, so write 80*15/100 for 15% of 80; use it for any arithmetic you are not sure about instead of guessing) | {"tool":"time"} or {"tool":"time","zone":"Asia/Tokyo"} (the real date and time now) | {"tool":"date","add_days":30} or {"tool":"date","from":"2026-03-01","to":"2026-12-25"} (weekday, a date plus days, days between two dates; from defaults to today) | {"tool":"note_add","text":"..."}, {"tool":"note_list"} (optional "q" to search), {"tool":"note_delete","id":"..."} (the user\'s notes list in Settings; it holds ' + n + ' note' + (n === 1 ? '' : 's') + '; read it with note_list before you answer about it) | {"tool":"remind","text":"call Anna","in_minutes":20} or {"tool":"remind","text":"...","at":"2026-12-13T09:30"} (local time), {"tool":"reminders"}, {"tool":"remind_cancel","id":"..."} (a reminder only notifies while this page is open: say so). If the user\'s message itself starts with "remind me in ..." or "remind me at ...", the site has already set it, so do NOT set it again.'
+        ].join('\n\n');
+        return [s, t].filter(Boolean).join('\n\n');
+    };
+
+    // ---- Settings: switch and the notes list
+    function renderNotes() {
+        const box = $('#notes-list'); if (!box) return; box.textContent = '';
+        const l = noteList().slice().reverse();
+        if (!l.length) { box.append(el('small', null, tt('No notes yet.'))); return; }
+        l.forEach(n => {
+            const r = el('div'); r.style.cssText = 'display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-bottom:1px solid var(--line)';
+            const t = el('span', null, clip(n.text, 200)); t.style.cssText = 'flex:1;min-width:0;word-break:break-word';
+            const x = el('button', 'btn', '✕'); x.type = 'button'; x.title = tt('Delete'); x.onclick = () => { prefs.notes = noteList().filter(y => y !== n); savePrefs(); renderNotes(); };
+            r.append(t, x); box.append(r);
+        });
+    }
+    {
+        const rr = $('#rem-row');
+        if (rr) {
+            rr.insertAdjacentHTML('afterend',
+                '<label class="row" id="row-tools"><div><span class="lbl">AI tools</span><small>The AI can use a calculator, look up the real date and time, and save notes and set reminders for you. They run on this device and the AI sees the real result.</small></div><input type="checkbox" class="switch" id="set-tools"></label>' +
+                '<div class="row" id="notes-row" style="align-items:flex-start"><div style="min-width:0;flex:1"><span class="lbl">Notes</span><small>Notes the AI saved for you, or that you write here. Ask the AI to \"save a note that ...\" or \"show my notes\".</small><div id="notes-list" style="margin-top:8px"></div>' +
+                '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><input id="note-text" placeholder="Write a note" maxlength="500" style="flex:1;min-width:140px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)"><button class="btn" id="note-add" type="button">Add</button></div></div></div>');
+            $('#set-tools').addEventListener('change', () => { prefs.toolsOn = $('#set-tools').checked; savePrefs(); });
+            $('#note-add').onclick = () => {
+                const t = $('#note-text').value.trim(); if (!t) return;
+                if (noteList().length >= MAX_NOTES) { toast(tt('The notes box is full (200 notes).')); return; }
+                noteList().push({ id: uid(), text: t.slice(0, 500), ts: Date.now() }); $('#note-text').value = ''; savePrefs(); renderNotes();
+            };
+            const _os53 = openSettings;
+            openSettings = function () { const r = _os53.apply(this, arguments); $('#set-tools').checked = prefs.toolsOn !== false; renderNotes(); return r; };
+        }
+    }
 }
 
 /* ---------- boot ---------- */
