@@ -4265,6 +4265,8 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-f', d: '12 Dec 2026', t: 'Chat menu', items: ['Chat menu: the three dots beside the chat title give Star, Rename, Add to project, Share chat, Archive and Delete.'] },
+        { v: '2026-12-12-e', d: '12 Dec 2026', t: 'Microphone menu', items: ['Microphone menu: the arrow beside the mic shows a live level meter, whether access is blocked, and the dictation language.'] },
         { v: '2026-12-12-d', d: '12 Dec 2026', t: 'Update log', items: ['This "What\'s new" list. A dot appears on your profile when there is something you have not seen yet.'] },
         { v: '2026-12-12-c', d: '12 Dec 2026', t: 'Math, diagrams, code and search', items: [
             'Equations written in LaTeX now show as real maths.',
@@ -4311,6 +4313,202 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
     document.head.appendChild(st);
 }
 Object.assign(RU_X, { "What's new": 'Что нового', 'See the latest changes to this site.': 'Последние изменения на этом сайте.', 'Open': 'Открыть' });
+
+/* ----- Round 38: microphone menu (arrow beside the mic: live level meter, access status, dictation language). Not an AI feature. ----- */
+if (!micBtn.hidden) {
+    const more = el('button', 'icon-btn mic-more'); more.type = 'button'; more.id = 'mic-more';
+    more.title = tt('Microphone settings'); more.setAttribute('aria-label', tt('Microphone settings'));
+    more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false');
+    more.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    micBtn.after(more);
+    let pop = null, view = 'main', perm = 'unknown', stream = null, actx = null, raf = 0;
+    try { navigator.permissions.query({ name: 'microphone' }).then(p => { perm = p.state; p.onchange = () => { perm = p.state; if (pop) refresh(); }; }).catch(() => {}); } catch (e) { /* no Permissions API */ }
+    const dictating = () => micBtn.classList.contains('on');
+    const curLang = () => (!prefs.vlang || prefs.vlang === 'auto') ? tt('Auto') : ((LANGS.find(l => l.code === prefs.vlang) || {}).native || prefs.vlang);
+    function stopMeter() {
+        cancelAnimationFrame(raf); raf = 0;
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        stream = null;
+        if (actx) { try { actx.close(); } catch (e) { /* ignore */ } }
+        actx = null;
+    }
+    async function startMeter() {
+        if (stream || !pop || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
+        const fill = pop.querySelector('.mp-fill');
+        try {
+            const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (!pop || stream) { s.getTracks().forEach(t => t.stop()); return; }
+            stream = s; perm = 'granted';
+            const AC = window.AudioContext || window.webkitAudioContext; actx = new AC();
+            const an = actx.createAnalyser(); an.fftSize = 512; actx.createMediaStreamSource(s).connect(an);
+            const buf = new Uint8Array(an.fftSize); let lv = 0;
+            const tick = () => {
+                an.getByteTimeDomainData(buf); let sum = 0;
+                for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+                lv = Math.max(Math.sqrt(sum / buf.length) * 5, lv * 0.85);
+                fill.style.width = Math.min(100, lv * 100) + '%'; raf = requestAnimationFrame(tick);
+            };
+            tick(); refresh();
+        } catch (e) { perm = 'denied'; if (pop) refresh(); }
+    }
+    function refresh() {
+        if (!pop) return;
+        const st = pop.querySelector('.mp-status'), bad = perm === 'denied';
+        st.className = 'mp-status' + (bad ? ' bad' : '');
+        st.textContent = bad ? tt('Microphone access is blocked') : dictating() ? tt('Listening…') : perm === 'granted' ? tt('Ready. Tap the microphone to dictate.') : tt('Tap the microphone to start. Your browser will ask for access.');
+        if (bad) st.append(el('small', null, tt('Allow it in the address bar of your browser, then try again.')));
+        if (!bad && !stream && (perm === 'granted' || dictating())) startMeter();
+    }
+    function pick(code) {
+        prefs.vlang = code; savePrefs();
+        const vs = $('#set-vlang'); if (vs) vs.value = code;
+        if (dictating()) { stopDictation(); toast(tt('Language changed. Tap the microphone to keep dictating.'), 3200); }
+        view = 'main'; drawBody();
+    }
+    function drawBody() {
+        const b = pop.querySelector('.mp-body'); b.replaceChildren();
+        if (view === 'main') {
+            b.append(el('div', 'mp-lab', tt('Dictation settings')));
+            const r = el('button', 'mp-row'); r.type = 'button'; r.append(el('span', null, tt('Language')), el('small', null, curLang() + '  \u203a'));
+            r.onclick = () => { view = 'lang'; drawBody(); }; b.append(r);
+        } else {
+            const back = el('button', 'mp-row'); back.type = 'button'; back.append(el('span', null, '\u2039  ' + tt('Language'))); back.onclick = () => { view = 'main'; drawBody(); };
+            const list = el('div', 'mp-list');
+            [{ code: 'auto', native: tt('Auto') }].concat(LANGS).forEach(l => {
+                const o = el('button', 'mp-row' + ((prefs.vlang || 'auto') === l.code ? ' sel' : '')); o.type = 'button';
+                o.append(el('span', null, l.native), el('small', null, (prefs.vlang || 'auto') === l.code ? '\u2713' : ''));
+                o.onclick = () => pick(l.code); list.append(o);
+            });
+            b.append(back, el('div', 'mp-sep'), list);
+        }
+    }
+    function close() { if (!pop) return; pop.remove(); pop = null; stopMeter(); more.setAttribute('aria-expanded', 'false'); }
+    function open() {
+        if (pop) { close(); return; }
+        view = 'main'; pop = el('div', 'mic-pop'); pop.setAttribute('role', 'menu');
+        pop.innerHTML = '<div class="mp-top"><span class="mp-ic">' + icon('mic') + '</span><span class="mp-track"><i class="mp-fill"></i></span></div><div class="mp-status"></div><div class="mp-sep"></div><div class="mp-body"></div>';
+        document.body.append(pop); drawBody(); refresh();
+        const r = more.getBoundingClientRect(), w = Math.min(280, innerWidth - 16);
+        pop.style.width = w + 'px';
+        pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+        pop.style.bottom = (innerHeight - r.top + 10) + 'px';
+        more.setAttribute('aria-expanded', 'true');
+    }
+    more.onclick = open;
+    document.addEventListener('mousedown', e => { if (pop && !pop.contains(e.target) && !more.contains(e.target)) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop) close(); });
+    addEventListener('resize', close);
+    new MutationObserver(refresh).observe(micBtn, { attributes: true, attributeFilter: ['class'] });
+    const st = document.createElement('style');
+    st.textContent = '.mic-more{width:22px;margin-left:-8px}'
+        + '.mic-pop{position:fixed;z-index:80;padding:8px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:var(--shadow);font-size:14px}'
+        + '.mp-top{display:flex;align-items:center;gap:10px;padding:6px 8px;color:var(--muted)}'
+        + '.mp-track{flex:1;height:6px;border-radius:3px;background:var(--raised);overflow:hidden}.mp-fill{display:block;height:100%;width:0;border-radius:3px;background:var(--accent);transition:width .08s linear}'
+        + '.mp-status{padding:2px 8px 8px;font-size:13px;color:var(--muted)}.mp-status.bad{color:var(--danger)}.mp-status small{display:block;margin-top:2px;font-size:12px;color:var(--muted)}'
+        + '.mp-sep{border-top:1px solid var(--line);margin:4px 0}.mp-lab{padding:6px 8px 4px;font-size:12px;color:var(--muted)}'
+        + '.mp-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8px;border:0;border-radius:var(--r-md);background:none;color:var(--ink);font-size:14px;text-align:left}'
+        + '.mp-row:hover,.mp-row.sel{background:var(--raised)}.mp-row small{color:var(--muted);font-size:14px}.mp-list{max-height:240px;overflow:auto}';
+    document.head.appendChild(st);
+}
+Object.assign(RU_X, { 'Microphone settings': 'Настройки микрофона', 'Microphone access is blocked': 'Доступ к микрофону заблокирован', 'Listening…': 'Слушаю…', 'Dictation settings': 'Настройки диктовки', 'Language': 'Язык' });
+
+/* ----- Round 39: chat menu (three dots beside the chat title). Not an AI feature. ----- */
+{
+    const wrap = el('div', 'title-wrap'); $('#chat-title').replaceWith(wrap);
+    const btn = el('button', 'icon-btn'); btn.id = 'chat-menu-btn'; btn.type = 'button'; btn.hidden = true;
+    btn.title = tt('Chat options'); btn.setAttribute('aria-label', tt('Chat options')); btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg>';
+    const h1 = el('h1'); h1.id = 'chat-title'; h1.textContent = 'New chat';
+    wrap.append(h1, btn);
+    let pop = null, view = 'main';
+    const target = () => { const c = activeChat(); return c && !c.incognito && !isMasked(c) ? c : null; };
+    const svg = d => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+    const STAR = svg('<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>');
+    const FOLDER = svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>');
+    const SHARE = svg('<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v7h14v-7"/>');
+    function close() { if (!pop) return; pop.remove(); pop = null; btn.setAttribute('aria-expanded', 'false'); }
+    function sync() { btn.hidden = !target(); if (btn.hidden) close(); }
+    const act = {
+        star(c) { c.starred = !c.starred; saveChats(); renderList(); },
+        rename(c) {
+            const t = prompt('Rename chat', c.title);
+            if (t && t.trim()) { c.title = t.trim().slice(0, 60); delete c.titleTr; c.userTitled = true; saveChats(); renderList(); if (c.id === activeId) $('#chat-title').textContent = c.title; }
+        },
+        archive(c) {
+            if (busy && c.id === activeId) { toast('Stop the reply before archiving this chat.'); return; }
+            c.archived = !c.archived;
+            if (c.archived && c.id === activeId) activeId = null;
+            saveChats(); renderList(); renderThread();
+            toast(c.archived ? 'Chat archived. Find it under Archived chats.' : 'Chat restored.');
+        },
+        project(c, id) {
+            if (id) c.projectId = id; else delete c.projectId;
+            saveChats(); renderList(); refreshGemLabel(); try { renderProjects(); } catch (e) { /* window not open */ }
+            toast(id ? 'Chat added to the project.' : 'Chat removed from the project.', 2000);
+        }
+    };
+    function row(icon, label, hint, cls, fn) {
+        const r = el('button', 'cm-row' + (cls ? ' ' + cls : '')); r.type = 'button'; r.setAttribute('role', 'menuitem');
+        r.insertAdjacentHTML('afterbegin', icon || ''); r.append(el('span', null, tt(label)));
+        if (hint) r.append(el('small', null, hint));
+        r.onclick = fn; return r;
+    }
+    function draw() {
+        const c = target(); if (!c) { close(); return; }
+        pop.replaceChildren();
+        if (view === 'proj') {
+            pop.append(row('', '\u2039  Add to project', '', '', () => { view = 'main'; draw(); }), el('div', 'cm-sep'));
+            const list = el('div', 'cm-list');
+            if (!prefs.projects.length) list.append(el('div', 'cm-note', tt('No projects yet. Create one with Projects in the sidebar.')));
+            prefs.projects.forEach(p => list.append(row('', p.name || 'Untitled', c.projectId === p.id ? '\u2713' : '', '', () => { act.project(c, p.id); close(); })));
+            if (c.projectId) list.append(el('div', 'cm-sep'), row('', 'Remove from project', '', '', () => { act.project(c, null); close(); }));
+            pop.append(list); return;
+        }
+        pop.append(
+            row(STAR, c.starred ? 'Unstar' : 'Star', 'S', '', () => { act.star(c); close(); }),
+            row(icon('pencil'), 'Rename', 'R', '', () => { close(); act.rename(c); }),
+            row(FOLDER, 'Add to project', '\u203a', '', () => { view = 'proj'; draw(); }),
+            row(SHARE, 'Share chat', '', '', () => { close(); shareBtn.click(); }),
+            row(icon('archive'), c.archived ? 'Restore' : 'Archive', 'A', '', () => { close(); act.archive(c); }),
+            el('div', 'cm-sep'),
+            row(icon('trash'), 'Delete', 'Backspace', 'danger', () => { close(); deleteChat(c.id); })
+        );
+    }
+    function open() {
+        if (pop) { close(); return; }
+        if (!target()) return;
+        view = 'main'; pop = el('div', 'cm-pop'); pop.setAttribute('role', 'menu'); document.body.append(pop); draw();
+        const r = btn.getBoundingClientRect(), w = Math.min(250, innerWidth - 16);
+        pop.style.width = w + 'px'; pop.style.top = (r.bottom + 6) + 'px';
+        pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
+        btn.setAttribute('aria-expanded', 'true');
+    }
+    btn.onclick = open;
+    document.addEventListener('mousedown', e => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(); });
+    document.addEventListener('keydown', e => {
+        if (!pop) return;
+        if (e.key === 'Escape') { close(); return; }
+        if (e.ctrlKey || e.metaKey || e.altKey || view !== 'main') return;
+        const c = target(), k = e.key.toLowerCase(); if (!c) return;
+        if (k === 's') { e.preventDefault(); act.star(c); close(); }
+        else if (k === 'r') { e.preventDefault(); close(); act.rename(c); }
+        else if (k === 'a') { e.preventDefault(); close(); act.archive(c); }
+        else if (e.key === 'Backspace') { e.preventDefault(); close(); deleteChat(c.id); }
+    });
+    addEventListener('resize', close);
+    const _rt39 = renderThread; renderThread = function () { const r = _rt39.apply(this, arguments); sync(); return r; };
+    const _rl39 = renderList; renderList = function () { const r = _rl39.apply(this, arguments); sync(); return r; };
+    sync();
+    const st = document.createElement('style');
+    st.textContent = '.title-wrap{display:flex;align-items:center;gap:2px;flex:1;min-width:0}.title-wrap h1{flex:0 1 auto}#chat-menu-btn[hidden]{display:none}'
+        + '.cm-pop{position:fixed;z-index:80;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:var(--shadow);font-size:14px}'
+        + '.cm-row{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:var(--r-md);background:none;color:var(--ink);font-size:14px;text-align:left}'
+        + '.cm-row:hover{background:var(--raised)}.cm-row svg{flex:none;color:var(--muted)}.cm-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cm-row small{color:var(--muted);font-size:13px}'
+        + '.cm-row.danger,.cm-row.danger svg,.cm-row.danger small{color:var(--danger)}.cm-sep{border-top:1px solid var(--line);margin:4px 2px}'
+        + '.cm-note{padding:8px 10px;font-size:13px;color:var(--muted)}.cm-list{max-height:260px;overflow:auto}';
+    document.head.appendChild(st);
+}
+Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to project': 'Добавить в проект', 'Share chat': 'Поделиться чатом', 'Remove from project': 'Убрать из проекта', 'No projects yet. Create one with Projects in the sidebar.': 'Проектов пока нет. Создайте его через «Проекты» в боковой панели.' });
 
 /* ---------- boot ---------- */
 applyTheme();
