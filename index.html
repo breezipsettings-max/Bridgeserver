@@ -4270,6 +4270,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-j', d: '12 Dec 2026', t: 'Python and files', items: ['Run (Python): Python code blocks have a Run button when the sandbox server is switched on.', 'Files: code that saves into out/ gives download cards (Word, Excel, PowerPoint, PDF, charts).'] },
         { v: '2026-12-12-i', d: '12 Dec 2026', t: 'Faster replies', items: ['Reply speed: Settings > Your AI has Natural, Quick and Instant. Quick is now the default.', 'Long chats: very old messages and big old files are trimmed before sending, so replies start faster.'] },
         { v: '2026-12-12-h', d: '12 Dec 2026', t: 'Long pasted text', items: ['Long paste: text over about 3,000 characters or 40 lines becomes a file card instead of filling the box, so typing stays fast.'] },
         { v: '2026-12-12-g', d: '12 Dec 2026', t: 'Drafts and image previews', items: ['Drafts: unsent text and attached files are kept for each chat on this device, and come back when you return.', 'Image previews: attachments keep their shape instead of a cropped square.', 'Low res badge: small images are marked, because fine text in them may be hard to read.'] },
@@ -4649,6 +4650,78 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
         return res;
     };
     Object.assign(RU_X, { 'Reply speed': 'Скорость ответа', 'Natural': 'Обычная', 'Quick': 'Быстрая', 'Instant': 'Мгновенная' });
+}
+
+/* ----- Round 43: Run (Python) in the separate sandbox service, with downloadable files. The AI is told it exists only when the server has it switched on. ----- */
+{
+    let sbOn = false, wakeAt = 0;
+    const status = fetch('/api/sandbox/status').then(r => r.json()).then(j => (sbOn = !!j.on)).catch(() => false);
+    const wake = () => { if (Date.now() - wakeAt < 8 * 60000) return; wakeAt = Date.now(); fetch('/api/sandbox/wake', { method: 'POST' }).catch(() => {}); };
+    const st = document.createElement('style');
+    st.textContent = '.run-files{display:flex;flex-wrap:wrap;gap:8px;padding:8px 12px 10px;align-items:flex-start}.run-files a{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--raised);color:var(--ink);font-size:13px;text-decoration:none}.run-files a:hover{border-color:var(--accent)}.run-files small{color:var(--muted)}.run-img{display:block;max-width:100%;max-height:260px;border:1px solid var(--line);border-radius:var(--r-md);background:#fff}';
+    document.head.appendChild(st);
+    const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', md: 'text/markdown', json: 'application/json',
+        docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+    const sz = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+    function fileNode(f) {
+        const ext = (f.name.split('.').pop() || '').toLowerCase();
+        const bin = atob(f.b64 || ''), u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([u8], { type: MIME[ext] || 'application/octet-stream' }));
+        const wrap = el('div');
+        if (/^(png|jpe?g|gif|webp)$/.test(ext)) { const im = el('img', 'run-img'); im.src = url; im.alt = f.name; wrap.append(im); }
+        const a = el('a'); a.href = url; a.download = f.name; a.append(document.createTextNode('\u2B07 ' + f.name + ' '), el('small', null, sz(f.size)));
+        wrap.append(a); return wrap;
+    }
+    async function runPy(src, out, files, btn) {
+        if (btn._ac) { btn._ac.abort(); return; }
+        out.replaceChildren(); files.replaceChildren(); files.hidden = true; out.hidden = false;
+        const add = (t, cls) => { if (out.textContent.length < 20000) out.append(el('span', cls || '', t + '\n')); };
+        add('Running\u2026 the first run after a quiet time can take about a minute.', 'm');
+        const ac = new AbortController(); btn._ac = ac; btn.textContent = tt('Stop');
+        const tm = setTimeout(() => ac.abort(), 120000);
+        try {
+            const r = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: src }), signal: ac.signal });
+            const j = await r.json().catch(() => ({}));
+            out.replaceChildren();
+            if (!r.ok || !j.ok) { add(j.error || ('Request failed (' + r.status + ').'), 'e'); return; }
+            if (j.blocked) { add('Not run: ' + j.blocked + '. Ask the AI to write it another way.', 'e'); return; }
+            if (j.stdout) add(j.stdout.replace(/\n$/, ''));
+            if (j.stderr) add(j.stderr.replace(/\n$/, ''), 'e');
+            if (j.timedOut) add('Stopped after the time limit.', 'e'); else if (j.exit) add('Exited with code ' + j.exit + '.', 'm');
+            if (j.files && j.files.length) { j.files.forEach(f => { try { files.append(fileNode(f)); } catch (e) {} }); files.hidden = !files.childNodes.length; }
+            if (!out.childNodes.length) add(files.hidden ? '(finished, nothing printed)' : '(finished)', 'm');
+        } catch (e) {
+            out.replaceChildren(); add(e.name === 'AbortError' ? 'Stopped.' : 'Could not reach the server. Try again.', 'e');
+        } finally { clearTimeout(tm); btn._ac = null; btn.textContent = tt('Run'); }
+    }
+    function decoratePy(box) {
+        const pre = box.querySelector('pre'), bar = box.querySelector('.code-bar'), grp = bar && bar.lastElementChild;
+        if (!pre || !grp || box.dataset.r43) return;
+        const lang = ((pre.querySelector('code') && pre.querySelector('code').className.match(/language-([\w+#-]+)/)) || [])[1] || '';
+        if (!/^(py|python|python3)$/i.test(lang)) return;
+        box.dataset.r43 = '1';
+        const src = pre.textContent;
+        status.then(on => {
+            if (!on || !box.isConnected) return;
+            const run = el('button', 'copy', tt('Run')); run.type = 'button'; run.title = 'Runs on a separate sandbox server: about 25 seconds, files you save in out/ appear as downloads';
+            const out = el('pre', 'run-out'); out.hidden = true; const files = el('div', 'run-files'); files.hidden = true; box.append(out, files);
+            run.onclick = () => runPy(src, out, files, run);
+            grp.prepend(run); wake();
+        });
+    }
+    const _rm43 = renderMarkdown;
+    renderMarkdown = function (node, text, final) {
+        _rm43.apply(this, arguments);
+        if (final) node.querySelectorAll('.code').forEach(decoratePy);
+    };
+    const _es43 = extraSystem;
+    extraSystem = function () {
+        const s = _es43();
+        if (!sbOn) return s;
+        return [s, 'Python: ```python code blocks get a Run button that runs them on a sandbox server (Python 3, about 25 seconds, no input()). To give the user a file, save it into the folder out/ (it already exists), for example out/report.docx, and it appears as a download. These work: python-docx (import docx), openpyxl, python-pptx (import pptx), reportlab, matplotlib (save a PNG into out/, never plt.show()), pandas, numpy, pillow, requests. Not allowed: subprocess, socket, ctypes, eval, exec, getattr, os.system, os.environ, files outside out/. Web access only to public sites on ports 80 and 443.'].filter(Boolean).join('\n\n');
+    };
+    Object.assign(RU_X, { 'Stop': 'Стоп' });
 }
 
 /* ---------- boot ---------- */
