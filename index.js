@@ -363,7 +363,7 @@ app.get('/api/version', (req, res) => res.json({ version: siteVersion }));
 
 // ---------- Model lists, so the site can offer every model a provider has ----------
 const modelListCache = new Map();
-const NOT_CHAT = /embed|whisper|tts|speech|image|flux|diffusion|guard|rerank|moderat|ocr|clip|resnet|bert|stable|melo|aura|nova-3|indictrans|m2m100|dreamshaper|lucid|phoenix/i;
+const NOT_CHAT = /embed|whisper|tts|speech|image|flux|diffusion|guard|orpheus|playai|canopylabs|rerank|moderat|ocr|clip|resnet|bert|stable|melo|aura|nova-3|indictrans|m2m100|dreamshaper|lucid|phoenix/i;
 const CF_FALLBACK = ['@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/qwen/qwen2.5-coder-32b-instruct', '@cf/qwen/qwq-32b', '@cf/mistralai/mistral-small-3.1-24b-instruct', '@cf/google/gemma-4-26b-a4b-it'];
 app.get('/api/models', async (req, res) => {
     if (!hit(`models:${req.ip}`, 30, 60000)) return res.status(429).json({ error: 'Too many requests.' });
