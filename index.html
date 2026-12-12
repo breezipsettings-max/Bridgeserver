@@ -4022,6 +4022,64 @@ openProjBtn.insertAdjacentHTML('afterbegin', svgI('<path d="M3 7a2 2 0 0 1 2-2h4
 openProjBtn.onclick = () => openProject(null);
 Object.assign(RU_X, { 'Projects': 'Проекты', 'Project': 'Проект', 'New project': 'Новый проект', 'All projects': 'Все проекты', 'Files and notes': 'Файлы и заметки', 'Add files': 'Добавить файлы', 'Add text': 'Добавить текст', 'Chats in this project': 'Чаты в этом проекте', 'New chat in project': 'Новый чат в проекте', 'Delete project': 'Удалить проект', 'Open project': 'Открыть проект' });
 
+/* ---------- Round 35: Suggestion box. Visitors write an idea or bug report; the server sends it to the owner's Discord. ---------- */
+/* Not an AI feature: nothing here is sent to a model, and no chats or files are attached. */
+{
+    const st = document.createElement('style');
+    st.textContent = '.fb-body select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font:inherit;box-sizing:border-box}.fb-body textarea{min-height:150px}.fb-trap{position:absolute!important;left:-9999px!important;width:1px!important;height:1px!important;opacity:0}.fb-status{min-height:1.2em;font-size:13px}.fb-status.err{color:#d9534f}';
+    document.head.appendChild(st);
+}
+async function sendSuggestion(kind, text, contact, trap) {
+    text = String(text || '').trim();
+    if (text.length < 5) return { ok: false, msg: 'Please write a few more words.' };
+    if (Date.now() - (prefs.fbAt || 0) < 30000) return { ok: false, msg: 'Please wait a moment before sending another one.' };
+    try {
+        const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, text: text.slice(0, 1000), contact: String(contact || '').trim().slice(0, 80), website: trap || '' }) });
+        if (r.ok) { prefs.fbAt = Date.now(); savePrefs(); return { ok: true }; }
+        let m = ''; try { m = (await r.json()).error || ''; } catch (e) { /* not JSON */ }
+        return { ok: false, msg: m || (r.status === 429 ? 'You sent a few already. Please try again later.' : 'Could not send it right now. Please try again later.') };
+    } catch (e) { return { ok: false, msg: 'No connection. Your text is still here, try again.' }; }
+}
+const sugDlg = document.createElement('dialog');
+sugDlg.id = 'suggest'; sugDlg.setAttribute('aria-labelledby', 'suggest-title');
+sugDlg.innerHTML = '<div class="dlg-head"><h2 id="suggest-title">Send a suggestion</h2><button class="icon-btn" id="suggest-x" type="button" aria-label="Close"></button></div><div class="gems-body fb-body" id="suggest-body"></div>';
+document.body.append(sugDlg);
+$('#suggest-x').innerHTML = icon('close'); $('#suggest-x').onclick = () => sugDlg.close();
+function renderSuggest() {
+    const body = $('#suggest-body'); body.replaceChildren();
+    const kind = el('select'); kind.setAttribute('aria-label', tl('Type'));
+    [['idea', 'Idea'], ['bug', 'Bug report'], ['other', 'Something else']].forEach(([v, l]) => { const o = el('option', null, tl(l)); o.value = v; kind.append(o); });
+    const tx = el('textarea'); tx.maxLength = 1000; tx.placeholder = tl('Tell us your idea, or what went wrong.');
+    const count = el('small', 'proj-sub', '0 / 1000');
+    const who = el('input'); who.maxLength = 80; who.placeholder = tl('Your name or how to reach you (optional)'); who.autocomplete = 'off';
+    const trap = el('input', 'fb-trap'); trap.tabIndex = -1; trap.autocomplete = 'off'; trap.setAttribute('aria-hidden', 'true'); trap.name = 'website';
+    const status = el('div', 'fb-status'), row = el('div', 'proj-row-act'), send = el('button', 'btn primary', 'Send'), no = el('button', 'btn', 'Cancel'); send.type = no.type = 'button';
+    tx.addEventListener('input', () => { count.textContent = tx.value.length + ' / 1000'; });
+    no.onclick = () => sugDlg.close();
+    send.onclick = async () => {
+        send.disabled = true; status.className = 'fb-status'; status.textContent = tl('Sending…');
+        const r = await sendSuggestion(kind.value, tx.value, who.value, trap.value);
+        send.disabled = false;
+        if (r.ok) { sugDlg.close(); toast('Thank you! Your suggestion was sent.', 3500); }
+        else { status.className = 'fb-status err'; status.textContent = tl(r.msg); }
+    };
+    row.append(send, no);
+    body.append(el('p', 'proj-intro', 'Got an idea or found a bug? It goes straight to the site owner on Discord. Your chats and files are not attached. Please do not write passwords or private details.'), kind, tx, count, who, trap, status, row);
+    setTimeout(() => tx.focus(), 50);
+}
+function openSuggest() { renderSuggest(); if (!sugDlg.open) sugDlg.showModal(); try { pmenu.hidden = true; } catch (e) { /* ignore */ } appEl.classList.remove('open'); }
+{
+    const b = el('button', 'foot-btn'); b.id = 'open-suggest'; b.type = 'button';
+    b.insertAdjacentHTML('afterbegin', icon('heart')); b.append('Send a suggestion');
+    $('#open-about').before(b); b.onclick = openSuggest;
+    const sr = $('#btn-share-site') && $('#btn-share-site').closest('.row');
+    if (sr) {
+        sr.insertAdjacentHTML('afterend', '<div class="row"><div><span class="lbl">Send a suggestion</span><small>Tell the site owner about an idea or a bug.</small></div><button class="btn" id="btn-suggest-site" type="button">Write</button></div>');
+        $('#btn-suggest-site').onclick = openSuggest;
+    }
+}
+Object.assign(RU_X, { 'Send a suggestion': 'Отправить предложение', 'Idea': 'Идея', 'Bug report': 'Сообщение об ошибке', 'Something else': 'Другое' });
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
