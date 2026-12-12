@@ -846,12 +846,13 @@ app.post('/api/sandbox/wake', (req, res) => {
     }
     res.json({ ok: true });
 });
-app.post('/api/sandbox/run', async (req, res) => {
-    if (!sandboxOn()) return res.status(503).json({ ok: false, error: 'Python is not switched on for this site yet.' });
+// Checks a run request (size, rate limits, daily budget) and returns { code, stdinText, inputs }, or null after answering with an error.
+function sbPrepare(req, res) {
+    if (!sandboxOn()) { res.status(503).json({ ok: false, error: 'Python is not switched on for this site yet.' }); return null; }
     const code = req.body && req.body.code;
-    if (typeof code !== 'string' || !code.trim()) return res.status(400).json({ ok: false, error: 'No code to run.' });
-    if (code.length > 40000) return res.status(413).json({ ok: false, error: 'That program is too long to run here.' });
-    if (!hit(`sb:${req.ip}`, 12, 60000) || !hit(`sbd:${req.ip}`, 200, 86400000)) return res.status(429).json({ ok: false, error: 'You ran code a lot just now. Please wait a bit and try again.' });
+    if (typeof code !== 'string' || !code.trim()) { res.status(400).json({ ok: false, error: 'No code to run.' }); return null; }
+    if (code.length > 40000) { res.status(413).json({ ok: false, error: 'That program is too long to run here.' }); return null; }
+    if (!hit(`sb:${req.ip}`, 12, 60000) || !hit(`sbd:${req.ip}`, 200, 86400000)) { res.status(429).json({ ok: false, error: 'You ran code a lot just now. Please wait a bit and try again.' }); return null; }
     // optional: text for input() / sys.stdin, and the user's attached files (they appear in the folder in/ for the program)
     const stdinText = typeof req.body.stdin === 'string' ? req.body.stdin.slice(0, 20000) : '';
     let inputs = [], inBytes = 0;
@@ -862,32 +863,102 @@ app.post('/api/sandbox/run', async (req, res) => {
     }
     const today = new Date().toISOString().slice(0, 10);
     if (sandboxDay !== today) { sandboxDay = today; sandboxUsed = 0; }
-    if (sandboxUsed >= SANDBOX_DAILY) return res.status(429).json({ ok: false, error: 'Python has reached its limit for today. It resets at midnight UTC.' });
+    if (sandboxUsed >= SANDBOX_DAILY) { res.status(429).json({ ok: false, error: 'Python has reached its limit for today. It resets at midnight UTC.' }); return null; }
     sandboxUsed++;
-    // The sandbox may be asleep (about a minute to wake). Try a few times; only the code and the shared password are sent.
+    return { code, stdinText, inputs };
+}
+// Sends one program to the sandbox and waits for the answer. The sandbox may be asleep (about a minute to wake), so it tries a few times;
+// only the code and the shared password are sent. Returns { status, body }, or null when the caller stopped waiting (isGone() / outer abort).
+async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, outer) {
     let last = 'The sandbox did not answer.';
     for (let i = 0; i < 6; i++) {
+        if (isGone()) return null;
+        if (deadline && Date.now() > deadline) break;
+        if (setNote) setNote('');
+        const at = new AbortController(), tm = setTimeout(() => at.abort(), 75000), onAbort = () => at.abort();
+        if (outer) outer.addEventListener('abort', onAbort, { once: true });
+        let wait = 8000;
         try {
             const r = await fetch(SANDBOX_URL + '/run', {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sandbox-Key': SANDBOX_KEY },
-                body: JSON.stringify({ code, stdin: stdinText, inputs }), signal: AbortSignal.timeout(75000)
+                body: JSON.stringify({ code, stdin: stdinText, inputs }), signal: at.signal
             });
             const ct = r.headers.get('content-type') || '';
             if (ct.includes('application/json')) {
                 const j = await r.json();
-                if (r.status === 401 || r.status === 503) { console.error('[sandbox] key problem:', j.error); return res.status(502).json({ ok: false, error: 'The sandbox is set up wrongly (key). Tell the site owner.' }); }
-                if (!j.ok) return res.status(r.status === 429 ? 429 : 502).json({ ok: false, error: String(j.error || 'The sandbox could not run that.').slice(0, 200) });
-                const files = (Array.isArray(j.files) ? j.files : []).slice(0, 10).map(f => ({ name: String(f.name || 'file').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0, b64: String(f.b64 || '') }));
-                return res.json({ ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, truncated: !!j.truncated, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files });
-            }
-            last = 'The sandbox is waking up.'; // Render shows an HTML loading page while a free service starts
-        } catch (e) { last = 'The sandbox is waking up.'; }
-        if (req.destroyed || res.writableEnded) return;
-        await new Promise(r => setTimeout(r, 8000));
+                if (r.status === 401 || r.status === 503) { console.error('[sandbox] key problem:', j.error); return { status: 502, body: { ok: false, error: 'The sandbox is set up wrongly (key). Tell the site owner.' } }; }
+                if (r.status === 429) { last = 'The sandbox is busy with another program.'; wait = 3000; if (setNote) setNote(last); }
+                else if (!j.ok) return { status: 502, body: { ok: false, error: String(j.error || 'The sandbox could not run that.').slice(0, 200) } };
+                else {
+                    const files = (Array.isArray(j.files) ? j.files : []).slice(0, 10).map(f => ({ name: String(f.name || 'file').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0, b64: String(f.b64 || '') }));
+                    return { status: 200, body: { ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, truncated: !!j.truncated, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files } };
+                }
+            } else { last = 'The sandbox is waking up.'; if (setNote) setNote(last); } // Render shows an HTML loading page while a free service starts
+        } catch (e) {
+            if (outer && outer.aborted) return null;
+            last = 'The sandbox is waking up.'; if (setNote) setNote(last);
+        } finally { clearTimeout(tm); if (outer) outer.removeEventListener('abort', onAbort); }
+        if (isGone()) return null;
+        await new Promise(r => setTimeout(r, wait));
     }
-    sandboxUsed = Math.max(0, sandboxUsed - 1);
-    res.status(504).json({ ok: false, error: last + ' Please try again in a minute.' });
+    return { status: 504, body: { ok: false, error: last + ' Please try again in a minute.' } };
+}
+app.post('/api/sandbox/run', async (req, res) => {   // the simple way (the Run button of older pages): wait here for the answer
+    const p = sbPrepare(req, res); if (!p) return;
+    const out = await sandboxExec(p.code, p.stdinText, p.inputs, () => req.destroyed || res.writableEnded, null, 0, null);
+    if (!out) { sandboxUsed = Math.max(0, sandboxUsed - 1); return; }
+    if (out.status === 504) sandboxUsed = Math.max(0, sandboxUsed - 1);
+    res.status(out.status).json(out.body);
 });
+
+// ---------- Background Python jobs: the page starts a run and asks again and again how it is going, so a run keeps going on the server
+// when the page is reloaded or closed, and the page can pick the result up later. Jobs live in memory only (a restart of this service
+// loses them) and the result is kept for 30 minutes. One program at a time reaches the sandbox; the others wait in line.
+const sbJobs = new Map();
+const SB_JOB_TTL = 30 * 60000, SB_JOB_MAX_MS = 4 * 60000;
+let sbChain = Promise.resolve();
+const sbActive = j => j.state === 'queued' || j.state === 'running';
+function sbView(j) {
+    const now = Date.now(), v = { ok: true, id: j.id, state: j.state, note: j.note || '', elapsedMs: (j.finished || now) - j.created };
+    if (j.state === 'queued') { const mine = [...sbJobs.values()].filter(x => sbActive(x) && x.created < j.created); v.ahead = mine.length; }
+    if (j.state === 'done') v.result = j.result;
+    return v;
+}
+app.post('/api/sandbox/start', (req, res) => {
+    if (!sandboxOn()) return res.status(503).json({ ok: false, error: 'Python is not switched on for this site yet.' });
+    const active = [...sbJobs.values()].filter(sbActive);
+    if (active.filter(j => j.ip === req.ip).length >= 3 || active.length >= 20) return res.status(429).json({ ok: false, error: 'Several programs are already waiting. Please wait for them to finish.' });
+    const p = sbPrepare(req, res); if (!p) return;
+    const job = { id: crypto.randomBytes(16).toString('hex'), ip: req.ip, state: 'queued', note: '', created: Date.now(), started: 0, finished: 0, result: null, ac: new AbortController(), code: p.code, stdin: p.stdinText, inputs: p.inputs };
+    sbJobs.set(job.id, job);
+    sbChain = sbChain.then(async () => {
+        if (job.state === 'cancelled') return;
+        job.state = 'running'; job.started = Date.now();
+        const out = await sandboxExec(job.code, job.stdin, job.inputs, () => job.ac.signal.aborted, n => { job.note = n; }, Date.now() + SB_JOB_MAX_MS, job.ac.signal);
+        job.code = null; job.inputs = null; job.finished = Date.now();
+        if (job.state === 'cancelled' || !out) { job.state = 'cancelled'; sandboxUsed = Math.max(0, sandboxUsed - 1); return; }
+        if (out.status === 504) sandboxUsed = Math.max(0, sandboxUsed - 1);
+        job.result = out.body; job.state = 'done'; job.note = '';
+    }).catch(e => { console.error('[sandbox job]', e && e.message); job.code = null; job.inputs = null; job.finished = Date.now(); job.result = { ok: false, error: 'The run failed on the server.' }; job.state = 'done'; });
+    res.json({ ok: true, id: job.id });
+});
+app.get('/api/sandbox/job/:id', (req, res) => {
+    if (!hit(`sbp:${req.ip}`, 180, 60000)) return res.status(429).json({ ok: false, error: 'Too many checks. Wait a moment.' });
+    const j = sbJobs.get(String(req.params.id || ''));
+    if (!j) return res.status(404).json({ ok: false, gone: true, error: 'This run is no longer on the server (the service restarted, or the result expired).' });
+    res.set('Cache-Control', 'no-store').json(sbView(j));
+});
+app.post('/api/sandbox/job/:id/cancel', (req, res) => {
+    const j = sbJobs.get(String(req.params.id || ''));
+    if (j && sbActive(j)) { j.state = 'cancelled'; j.finished = Date.now(); j.ac.abort(); }   // a program already inside the sandbox still ends by itself (30 seconds at most)
+    res.json({ ok: true });
+});
+setInterval(() => {
+    const now = Date.now();
+    for (const [id, j] of sbJobs) if (!sbActive(j) && now - (j.finished || j.created) > SB_JOB_TTL) sbJobs.delete(id);
+    const finished = [...sbJobs.values()].filter(j => !sbActive(j)).sort((a, b) => a.finished - b.finished);
+    while (finished.length > 40) sbJobs.delete(finished.shift().id);
+}, 60000).unref();
 
 app.post('/api/feedback', async (req, res) => {
     if (!DISCORD.token || !/^\d+$/.test(DISCORD.owner)) return res.status(503).json({ error: 'Suggestions are not switched on for this site yet.' });
