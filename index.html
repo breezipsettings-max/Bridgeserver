@@ -4080,6 +4080,188 @@ function openSuggest() { renderSuggest(); if (!sugDlg.open) sugDlg.showModal(); 
 }
 Object.assign(RU_X, { 'Send a suggestion': 'Отправить предложение', 'Idea': 'Идея', 'Bug report': 'Сообщение об ошибке', 'Something else': 'Другое' });
 
+/* ----- Round 36: math + diagrams, Run button for JavaScript, search inside a chat ----- */
+{
+    const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/';
+    const libs = {};
+    const lib = (key, check, srcs, css) => libs[key] || (libs[key] = (async () => {
+        if (css) { const l = el('link'); l.rel = 'stylesheet'; l.href = CDN + css; document.head.append(l); }
+        for (const s of srcs) await loadScript(CDN + s);
+        if (!check()) throw new Error(key + ' did not load');
+        return window[key];
+    })().catch(e => { delete libs[key]; throw e; }));
+    const getKatex = () => lib('katex', () => window.katex, ['KaTeX/0.16.9/katex.min.js'], 'KaTeX/0.16.9/katex.min.css');
+    const getMermaid = () => lib('mermaid', () => window.mermaid, ['mermaid/10.9.1/mermaid.min.js']);
+
+    /* math: pulled out of the text before marked sees it (code is left alone), drawn after */
+    const TOK = '\u2063';
+    const put = (store, tex, disp) => { store.push({ tex: tex.trim(), disp }); return TOK + 'M' + (store.length - 1) + TOK; };
+    function stash(text, store) {
+        const sub = s => s
+            .replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g, (m, a, b) => put(store, a != null ? a : b, true))
+            .replace(/\\\(([\s\S]+?)\\\)/g, (m, a) => put(store, a, false))
+            .replace(/(^|[^\\$\w])\$([^\s$](?:(?:[^$\n\\]|\\.)*[^\s$\\])?)\$(?![\w$])/g, (m, p, a) => p + put(store, a, false));
+        const CODE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`/g;
+        let out = '', last = 0, m;
+        while ((m = CODE.exec(text))) { out += sub(text.slice(last, m.index)) + m[0]; last = m.index + m[0].length; }
+        return out + sub(text.slice(last));
+    }
+    function fillMath(node, store, ok) {
+        const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), hits = [];
+        for (let n; (n = w.nextNode());) if (n.nodeValue.indexOf(TOK + 'M') >= 0) hits.push(n);
+        hits.forEach(n => {
+            const frag = document.createDocumentFragment();
+            n.nodeValue.split(new RegExp(TOK + 'M(\\d+)' + TOK)).forEach((part, i) => {
+                if (i % 2 === 0) { if (part) frag.append(part); return; }
+                const it = store[+part]; if (!it) return;
+                const s = el('span', it.disp ? 'mathd' : 'mathi');
+                if (ok) { try { s.innerHTML = window.katex.renderToString(it.tex, { displayMode: it.disp, throwOnError: false, trust: false, strict: 'ignore' }); } catch (e) { s.textContent = ''; } }
+                if (!s.firstChild) s.textContent = it.disp ? '$$' + it.tex + '$$' : '$' + it.tex + '$';
+                frag.append(s);
+            });
+            n.replaceWith(frag);
+        });
+    }
+    async function mathPass(node, store) {
+        node._math = store;
+        let ok = true; try { await getKatex(); } catch (e) { ok = false; }
+        if (node._math === store) fillMath(node, store, ok);
+    }
+
+    /* Run (JavaScript) in a locked-down Worker: no page access, network switched off, 8 s limit */
+    const WORKER_SRC = [
+        'const post = self.postMessage.bind(self), AF = Object.getPrototypeOf(async function () {}).constructor;',
+        'const fmt = v => { if (typeof v === "string") return v; try { if (typeof v === "function" || v === undefined || typeof v === "symbol") return String(v); return JSON.stringify(v, null, 2); } catch (e) { return String(v); } };',
+        'for (const p of [["log","log"],["info","log"],["debug","log"],["warn","warn"],["error","error"]]) console[p[0]] = (...a) => post({ k: "log", lvl: p[1], t: a.map(fmt).join(" ") });',
+        'for (const n of ["fetch","XMLHttpRequest","WebSocket","EventSource","importScripts","indexedDB","caches","Worker","SharedWorker","BroadcastChannel"]) { try { Object.defineProperty(self, n, { value: undefined, configurable: true }); } catch (e) {} }',
+        'self.onmessage = async e => { self.onmessage = null; try { await new AF(e.data)(); post({ k: "done" }); } catch (err) { post({ k: "err", t: (err && err.name ? err.name + ": " : "") + (err && err.message ? err.message : String(err)) }); } };'
+    ].join('\n');
+    function runJs(src, out, btn) {
+        if (btn._w) { btn._w.terminate(); btn._w = null; btn.textContent = tt('Run'); out.append(el('span', 'm', '[stopped]\n')); return; }
+        out.replaceChildren(); out.hidden = false;
+        const add = (t, cls) => { if (out.textContent.length < 20000) out.append(el('span', cls || '', t + '\n')); };
+        let w, url;
+        try { url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })); w = new Worker(url); } catch (e) { add('This browser cannot start a worker: ' + e.message, 'e'); return; }
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        btn._w = w; btn.textContent = tt('Stop');
+        let tm;
+        const end = () => { clearTimeout(tm); w.terminate(); if (btn._w === w) { btn._w = null; btn.textContent = tt('Run'); } };
+        tm = setTimeout(() => { add('Stopped after 8 seconds.', 'e'); end(); }, 8000);
+        w.onmessage = ev => {
+            const d = ev.data || {};
+            if (d.k === 'log') add(d.t, d.lvl === 'error' ? 'e' : d.lvl === 'warn' ? 'w' : '');
+            else if (d.k === 'err') { add(d.t, 'e'); end(); }
+            else if (d.k === 'done') { if (!out.childNodes.length) add('(finished, nothing printed)', 'm'); end(); }
+        };
+        w.onerror = ev => { add(ev.message || 'Error', 'e'); end(); };
+        w.postMessage(src);
+    }
+
+    let mmN = 0;
+    function decorate(box) {
+        const pre = box.querySelector('pre'), bar = box.querySelector('.code-bar'), grp = bar && bar.lastElementChild;
+        if (!pre || !grp || box.dataset.r36) return;
+        box.dataset.r36 = '1';
+        const lang = ((pre.querySelector('code') && pre.querySelector('code').className.match(/language-([\w+#-]+)/)) || [])[1] || '';
+        const src = pre.textContent;
+        if (lang === 'mermaid') {
+            const view = el('div', 'mmd', tt('Drawing the diagram…')); box.insertBefore(view, pre); pre.hidden = true;
+            const tg = el('button', 'copy', tt('Code')); tg.type = 'button'; grp.prepend(tg);
+            tg.onclick = () => { pre.hidden = !pre.hidden; view.hidden = !view.hidden; tg.textContent = pre.hidden ? tt('Code') : tt('Diagram'); };
+            const id = 'mmd36-' + (++mmN);
+            getMermaid().then(mm => { mm.initialize({ startOnLoad: false, securityLevel: 'strict', theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default' }); return mm.render(id, src); })
+                .then(r => { view.innerHTML = r.svg; })
+                .catch(() => { const d = document.getElementById('d' + id); if (d) d.remove(); view.remove(); pre.hidden = false; tg.remove(); });
+        } else if (/^(js|javascript|mjs)$/i.test(lang)) {
+            const run = el('button', 'copy', tt('Run')); run.type = 'button'; run.title = 'Runs in a locked-down worker: no network, no access to this page, stops after 8 seconds';
+            const out = el('pre', 'run-out'); out.hidden = true; box.append(out);
+            run.onclick = () => runJs(src, out, run);
+            grp.prepend(run);
+        }
+    }
+
+    const _rm36 = renderMarkdown;
+    renderMarkdown = function (node, text, final) {
+        const store = [];
+        const t = final && /[$\\]/.test(text || '') ? stash(String(text), store) : text;
+        _rm36(node, t, final);
+        if (!final) return;
+        if (store.length) mathPass(node, store); else node._math = null;
+        node.querySelectorAll('.code').forEach(decorate);
+    };
+
+    /* the AI is told the page can draw these */
+    const _es36 = extraSystem;
+    extraSystem = function () {
+        return [_es36(), 'Formatting: write maths in LaTeX between $...$ (inline) or $$...$$ (display); the page renders it. For diagrams use a ```mermaid code block. JavaScript code blocks get a Run button (no network).'].filter(Boolean).join('\n\n');
+    };
+
+    /* search inside the open chat */
+    const fb = el('div', 'findbar'); fb.hidden = true;
+    fb.innerHTML = '<input type="search" id="find-in" autocomplete="off"><span class="find-n" id="find-n"></span>'
+        + '<button type="button" class="icon-btn" id="find-prev" aria-label="Previous match">&#9650;</button>'
+        + '<button type="button" class="icon-btn" id="find-next" aria-label="Next match">&#9660;</button>'
+        + '<button type="button" class="icon-btn" id="find-x" aria-label="Close search">&#10005;</button>';
+    $('.main').append(fb);
+    const fin = $('#find-in'), fn = $('#find-n'); fin.placeholder = tt('Search in this chat'); fin.setAttribute('aria-label', tt('Search in this chat'));
+    let hits = [], cur = -1, ft;
+    function clearMarks() {
+        thread.querySelectorAll('mark.fh').forEach(m => { const p = m.parentNode; if (!p) return; p.replaceChild(document.createTextNode(m.textContent), m); p.normalize(); });
+        hits = []; cur = -1;
+    }
+    function go(i) {
+        if (!hits.length) return;
+        if (hits.some(h => !h.isConnected)) { doFind(); return; }
+        cur = (i + hits.length) % hits.length;
+        hits.forEach(h => h.classList.remove('cur')); hits[cur].classList.add('cur');
+        hits[cur].scrollIntoView({ block: 'center' });
+        fn.textContent = (cur + 1) + ' / ' + hits.length + (hits.length >= 500 ? '+' : '');
+    }
+    function doFind() {
+        clearMarks();
+        const q = fin.value.trim();
+        if (!q) { fn.textContent = ''; return; }
+        const src = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), re = new RegExp(src, 'gi'), has = new RegExp(src, 'i');
+        const w = document.createTreeWalker(thread, NodeFilter.SHOW_TEXT, { acceptNode: t => (t.parentElement && !t.parentElement.closest('button,.code-bar,.katex-mathml,script,style') && has.test(t.nodeValue)) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+        const nodes = []; for (let t; (t = w.nextNode());) nodes.push(t);
+        for (const t of nodes) {
+            if (hits.length >= 500) break;
+            const txt = t.nodeValue, frag = document.createDocumentFragment(); let last = 0, m; re.lastIndex = 0;
+            while (hits.length < 500 && (m = re.exec(txt))) {
+                if (m.index > last) frag.append(txt.slice(last, m.index));
+                const mk = el('mark', 'fh', m[0]); frag.append(mk); hits.push(mk); last = m.index + m[0].length;
+            }
+            frag.append(txt.slice(last)); t.replaceWith(frag);
+        }
+        if (!hits.length) { fn.textContent = tt('No matches'); return; }
+        go(0);
+    }
+    const openFind = () => { fb.hidden = false; fin.focus(); fin.select(); if (fin.value) doFind(); };
+    const closeFind = () => { clearTimeout(ft); clearMarks(); fb.hidden = true; fn.textContent = ''; };
+    const fbtn = el('button', 'icon-btn'); fbtn.id = 'find-btn'; fbtn.type = 'button';
+    fbtn.setAttribute('aria-label', tt('Search in this chat')); fbtn.title = tt('Search in this chat');
+    fbtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
+    fbtn.onclick = () => (fb.hidden ? openFind() : closeFind());
+    $('#incog-btn').after(fbtn);
+    fin.oninput = () => { clearTimeout(ft); ft = setTimeout(doFind, 160); };
+    fin.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(cur + (e.shiftKey ? -1 : 1)); } else if (e.key === 'Escape') closeFind(); };
+    $('#find-next').onclick = () => go(cur + 1); $('#find-prev').onclick = () => go(cur - 1); $('#find-x').onclick = closeFind;
+    new MutationObserver(() => { if (!fb.hidden && fin.value) { clearTimeout(ft); ft = setTimeout(doFind, 300); } }).observe(thread, { childList: true });
+
+    const st = document.createElement('style');
+    st.textContent = '.mathd{display:block;overflow-x:auto;margin:.6em 0}.mathi .katex{font-size:1.05em}'
+        + '.mmd{padding:12px 14px;overflow-x:auto;text-align:center;font-size:13px;color:var(--muted)}.mmd svg{max-width:100%;height:auto}'
+        + '.run-out{margin:0;padding:10px 14px;border-top:1px solid var(--line);font:13px/1.5 var(--mono);white-space:pre-wrap;max-height:260px;overflow:auto;background:var(--surface)}'
+        + '.run-out .e{color:var(--danger)}.run-out .w{color:#b7791f}.run-out .m{color:var(--muted)}'
+        + '.findbar{position:absolute;z-index:20;right:16px;top:calc(52px + env(safe-area-inset-top));display:flex;align-items:center;gap:2px;padding:4px 6px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--shadow)}'
+        + '.findbar input{width:min(220px,46vw);border:0;outline:0;background:none;padding:6px 8px;font-size:14px;color:var(--ink)}'
+        + '.find-n{min-width:52px;text-align:right;font-size:12px;color:var(--muted);padding-right:4px}'
+        + 'mark.fh{background:rgba(255,200,0,.45);color:inherit;border-radius:3px}mark.fh.cur{background:var(--accent);color:var(--accent-ink)}'
+        + '@media (pointer:coarse){.findbar input{font-size:16px}}';
+    document.head.appendChild(st);
+}
+Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 'No matches': 'Нет совпадений', 'Diagram': 'Диаграмма', 'Run': 'Запустить', 'Drawing the diagram…': 'Рисую диаграмму…' });
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
