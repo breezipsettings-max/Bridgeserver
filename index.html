@@ -121,8 +121,8 @@ button { cursor: pointer; }
 .utext { white-space: pre-wrap; overflow-wrap: anywhere; }
 .att-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .att-row:last-child { margin-bottom: 0; }
-.thumb { position: relative; width: 84px; height: 84px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: none; cursor: zoom-in; }
-.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb { position: relative; display: block; width: auto; height: auto; max-width: 200px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--raised); cursor: zoom-in; }
+.thumb img { display: block; width: auto; height: auto; max-width: 200px; max-height: 120px; min-width: 48px; min-height: 32px; object-fit: contain; }
 .thumb b { position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.65); color: #fff; font-size: 11px; font-weight: 500; }
 .chip { display: inline-flex; align-items: center; max-width: 100%; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); font-size: 13px; }
 .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -176,7 +176,8 @@ button { cursor: pointer; }
 .composer:focus-within { border-color: var(--accent); }
 .staged { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
 .sitem { position: relative; }
-.sitem.img img { width: 84px; height: 84px; object-fit: cover; border-radius: var(--r-md); border: 1px solid var(--line); display: block; }
+.sitem.img img { width: auto; height: auto; max-width: 200px; max-height: 120px; min-width: 48px; min-height: 32px; object-fit: contain; background: var(--raised); border-radius: var(--r-md); border: 1px solid var(--line); display: block; }
+.lowres { position: absolute; left: 4px; bottom: 4px; max-width: calc(100% - 8px); padding: 1px 7px; border-radius: 999px; background: #fdecc8; color: #7a4b00; border: 1px solid #f0cf8e; font-size: 11px; font-weight: 500; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .sitem.file { display: flex; align-items: center; gap: 10px; max-width: 260px; padding: 8px 30px 8px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); font-size: 13px; }
 .ftype { flex: none; min-width: 38px; height: 38px; padding: 0 6px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: .03em; }
 .fmeta { display: grid; min-width: 0; line-height: 1.3; }
@@ -928,6 +929,7 @@ function attNode(m, a) {
         const im = el('img'); im.src = a.thumb; im.alt = a.name;
         b.append(im);
         if (a.kind === 'video') b.append(el('b', null, 'Video'));
+        if (a.lowRes) { const lr = el('span', 'lowres', '\u26A0 Low res'); lr.title = 'This image is small, so fine text in it may be hard for the AI to read.'; b.append(lr); }
         b.onclick = () => lightbox((blobs.get(m.id + ':' + a.id) || [])[0] || a.thumb, a.name);
         return b;
     }
@@ -1042,7 +1044,7 @@ const scaleImage = (src, w, h, max, q) => ({ full: draw(src, w, h, max).toDataUR
 function readImage(file) {
     return new Promise((res, rej) => {
         const url = URL.createObjectURL(file), img = new Image();
-        img.onload = () => { URL.revokeObjectURL(url); res(scaleImage(img, img.naturalWidth, img.naturalHeight, 1568, .85)); };
+        img.onload = () => { URL.revokeObjectURL(url); res({ ...scaleImage(img, img.naturalWidth, img.naturalHeight, 1568, .85), w: img.naturalWidth, h: img.naturalHeight }); };
         img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('could not read this image')); };
         img.src = url;
     });
@@ -1100,7 +1102,7 @@ function showLoading(name) {
 
 async function addFile(f) {
     const name = f.name || 'file';
-    if (f.type.startsWith('image/')) { const { full, thumb } = await readImage(f); staged.push({ id: uid(), kind: 'image', name, size: fmt(f.size), thumb, images: [full] }); }
+    if (f.type.startsWith('image/')) { const { full, thumb, w, h } = await readImage(f); staged.push({ id: uid(), kind: 'image', name, size: fmt(f.size), thumb, images: [full], lowRes: Math.max(w, h) < 500 }); }
     else if (f.type.startsWith('video/')) await addVideo(f);
     else if (/\.zip$/i.test(name) || f.type.includes('zip')) await addZip(f);
     else {
@@ -1129,6 +1131,7 @@ function renderStaged() {
         if (s.thumb) { const im = el('img'); im.src = s.thumb; im.alt = s.name; im.title = 'Click to view'; im.onclick = () => lightbox((s.images || [])[0] || s.thumb, s.name); n.append(im); }
         else { const fc = fileCard(s, true); n.classList.replace('file', 'card'); n.append(fc); }
         if (s.kind === 'video') n.append(el('span', 'sbadge', 'Video'));
+        if (s.lowRes) { const lr = el('span', 'lowres', '\u26A0 Low res'); lr.title = 'This image is small, so fine text in it may be hard for the AI to read.'; n.append(lr); }
         const x = el('button', 'sx'); x.type = 'button'; x.setAttribute('aria-label', 'Remove ' + s.name); x.innerHTML = icon('close');
         x.onclick = () => { staged.splice(i, 1); renderStaged(); refreshNotice(); };
         n.append(x);
@@ -1419,7 +1422,7 @@ function send() {
     delete chat.draft; newDraft = '';
     const msg = {
         id: uid(), role: 'user', text, ts: Date.now(),
-        attachments: staged.map(s => ({ id: s.id, kind: s.kind, name: s.name, size: s.size, thumb: s.thumb, content: s.content }))
+        attachments: staged.map(s => ({ id: s.id, kind: s.kind, name: s.name, size: s.size, thumb: s.thumb, content: s.content, lowRes: s.lowRes || undefined }))
     };
     staged.forEach(s => { if (s.images) blobs.set(msg.id + ':' + s.id, s.images); });
     if (!chat.messages.length) chat.title = (text || staged[0]?.name || 'New chat').replace(/\s+/g, ' ').slice(0, 48);
@@ -4265,6 +4268,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-12-g', d: '12 Dec 2026', t: 'Drafts and image previews', items: ['Drafts: unsent text and attached files are kept for each chat on this device, and come back when you return.', 'Image previews: attachments keep their shape instead of a cropped square.', 'Low res badge: small images are marked, because fine text in them may be hard to read.'] },
         { v: '2026-12-12-f', d: '12 Dec 2026', t: 'Chat menu', items: ['Chat menu: the three dots beside the chat title give Star, Rename, Add to project, Share chat, Archive and Delete.'] },
         { v: '2026-12-12-e', d: '12 Dec 2026', t: 'Microphone menu', items: ['Microphone menu: the arrow beside the mic shows a live level meter, whether access is blocked, and the dictation language.'] },
         { v: '2026-12-12-d', d: '12 Dec 2026', t: 'Update log', items: ['This "What\'s new" list. A dot appears on your profile when there is something you have not seen yet.'] },
@@ -4509,6 +4513,84 @@ Object.assign(RU_X, { 'Microphone settings': 'Настройки микрофо�
     document.head.appendChild(st);
 }
 Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to project': 'Добавить в проект', 'Share chat': 'Поделиться чатом', 'Remove from project': 'Убрать из проекта', 'No projects yet. Create one with Projects in the sidebar.': 'Проектов пока нет. Создайте его через «Проекты» в боковой панели.' });
+
+/* ----- Round 40: unsent drafts keep their files (IndexedDB, this device only), whole-image previews, Low res badge. Not an AI feature. ----- */
+{
+    const DB = 'cse-drafts', ST = 'd', NEWK = '__new__', MAXAGE = 30 * 86400000;
+    let dbp = null, curKey = null, suppress = false, loadSeq = 0, textTimer = 0;
+    const open = () => dbp || (dbp = new Promise(res => {
+        try {
+            const r = indexedDB.open(DB, 1);
+            r.onupgradeneeded = () => { r.result.createObjectStore(ST); };
+            r.onsuccess = () => res(r.result);
+            r.onerror = r.onblocked = () => res(null);
+        } catch (e) { res(null); }
+    }));
+    const tx = (mode, fn) => open().then(db => !db ? undefined : new Promise(res => {
+        try {
+            const t = db.transaction(ST, mode); let out;
+            const rq = fn(t.objectStore(ST)); if (rq) rq.onsuccess = () => { out = rq.result; };
+            t.oncomplete = () => res(out); t.onerror = t.onabort = () => res(undefined);
+        } catch (e) { res(undefined); }
+    }));
+    const put = (k, v) => tx('readwrite', s => s.put(v, k));
+    const del = k => tx('readwrite', s => s.delete(k));
+    const get = k => tx('readonly', s => s.get(k));
+    const keys = () => tx('readonly', s => s.getAllKeys());
+    const chatOf = k => k === NEWK ? null : chats.find(x => x.id === k);
+    const noSave = k => { const c = chatOf(k); return c ? !!(c.incognito || c.locked) : (k === NEWK ? !!incogNext : true); };
+    const keyNow = () => { const c = activeChat(); return c ? c.id : NEWK; };
+    function saveDraft() {
+        if (suppress || curKey == null || noSave(curKey)) return;
+        const files = staged.slice(), text = curKey === NEWK ? (newDraft || '') : '';
+        if (!files.length && !text) return del(curKey);
+        return put(curKey, { files, text, ts: Date.now() });
+    }
+    function switchDraft() {
+        const key = keyNow();
+        if (key === curKey) return;
+        curKey = key; const seq = ++loadSeq;
+        suppress = true; staged = [];
+        try { renderStaged(); refreshNotice(); } finally { suppress = false; }
+        if (noSave(key)) return;
+        get(key).then(rec => {
+            if (seq !== loadSeq || !rec) return;
+            const files = Array.isArray(rec.files) ? rec.files : [];
+            if (files.length) {
+                const have = new Set(staged.map(s => s.id));
+                staged = files.filter(f => f && !have.has(f.id)).concat(staged);
+                suppress = true;
+                try { renderStaged(); refreshNotice(); } finally { suppress = false; }
+                toast('Restored your unsent files.');
+            }
+            if (key === NEWK && rec.text && !newDraft) {
+                newDraft = rec.text;
+                if (!activeChat() && !input.value) { input.value = rec.text; autosize(); }
+            }
+        });
+    }
+    const _rs40 = renderStaged;
+    renderStaged = function () { const r = _rs40.apply(this, arguments); saveDraft(); return r; };
+    const _rt40 = renderThread;
+    renderThread = function () { const r = _rt40.apply(this, arguments); switchDraft(); return r; };
+    const _dc40 = deleteChat;
+    deleteChat = function (id) { const r = _dc40.apply(this, arguments); if (!chats.some(x => x.id === id)) del(id); return r; };
+    input.addEventListener('input', () => {
+        if (activeChat() || curKey !== NEWK) return;
+        clearTimeout(textTimer); textTimer = setTimeout(saveDraft, 500);
+    });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraft(); });
+    window.addEventListener('pagehide', saveDraft);
+    setTimeout(async () => {
+        const ks = await keys(); if (!ks) return;
+        for (const k of ks) {
+            const rec = await get(k), c = chatOf(k);
+            if (!rec || (k !== NEWK && !c) || Date.now() - (rec.ts || 0) > MAXAGE || (c && (c.incognito || c.locked))) await del(k);
+        }
+    }, 4000);
+    Object.assign(RU_X, { 'Low res': 'Низкое разрешение', 'Restored your unsent files.': 'Неотправленные файлы восстановлены.' });
+    switchDraft();
+}
 
 /* ---------- boot ---------- */
 applyTheme();
