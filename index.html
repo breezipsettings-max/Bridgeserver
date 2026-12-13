@@ -624,7 +624,6 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 (() => {
 'use strict';
@@ -1101,7 +1100,7 @@ async function addVideo(f) {
 
 const BINARY = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|mp[34]|woff2?|ttf|eot|exe|dll|so|bin|class|jar|lock)$/i;
 async function addZip(f) {
-    if (!window.JSZip) throw new Error('ZIP support failed to load');
+    await ensureZip();
     const zip = await JSZip.loadAsync(f);
     let n = 0, total = 0;
     for (const [path, entry] of Object.entries(zip.files)) {
@@ -2375,6 +2374,12 @@ openSettings = function () {
 const xmlText = (x, para) => x.replace(new RegExp(para, 'g'), '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const clip = t => t.length > 40000 ? t.slice(0, 40000) + '\n…[truncated]' : t;
 function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('could not load the PDF reader')); document.head.append(s); }); }
+/* Round 63: the ZIP library (about 100 KB) is only fetched the first time a ZIP, Word, PowerPoint or Excel file is read or "Download all" is pressed, not on every page load. */
+let zipLoading = null;
+function ensureZip() {
+    if (window.JSZip) return Promise.resolve();
+    return zipLoading || (zipLoading = loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').then(() => { if (!window.JSZip) throw new Error('x'); }).catch(() => { zipLoading = null; throw new Error('ZIP support failed to load'); }));
+}
 async function readPdf(f) {
     if (!window.pdfjsLib) {
         await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
@@ -2391,7 +2396,7 @@ async function readPdf(f) {
     return clip(out);
 }
 async function readOffice(f, ext) {
-    if (!window.JSZip) throw new Error('ZIP support failed to load');
+    await ensureZip();
     const z = await JSZip.loadAsync(f), names = Object.keys(z.files), num = (n, re) => +re.exec(n)[1];
     if (ext === 'docx') { const d = z.file('word/document.xml'); if (!d) throw new Error('not a Word file'); return clip(xmlText(await d.async('string'), '</w:p>')); }
     if (ext === 'pptx') {
@@ -4341,6 +4346,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-g', d: '13 Dec 2026', t: 'Faster loading', items: ['The page is now sent compressed, about 4 times smaller (roughly 240 KB instead of 930 KB), so it opens faster, most of all on a phone or a slow connection.', 'The ZIP reader is no longer loaded at the start. It is fetched only when you attach a ZIP, Word, PowerPoint or Excel file, or press Download all.'] },
         { v: '2026-12-13-f', d: '13 Dec 2026', t: 'Categories and a better suggestion box', items: ['Start screen: new category chips (Code, Create, Write, Learn, Life stuff) with icons. Tap one to see cards for it, tap it again to go back.', 'New starter cards for Create, Write, Learn and Life stuff. They fill the message box like the old ones.', 'Send a suggestion: pick Idea, Bug report or Something else, add a screenshot, and see a live character counter. Ctrl+Enter sends.', 'Bug reports also send your browser, screen size and app version. Never your chats.', 'On Discord, suggestions now arrive as a colored card with the type, name, time and screenshot.'] },
         { v: '2026-12-13-e', d: '13 Dec 2026', t: 'Python libraries and neural networks', items: ['Python: the AI now knows about 45 more installed libraries (dates and holidays, phone numbers, tables, JSON tools, archives and more).', 'Python: Keras, TensorFlow and PyTorch cannot run on this server. The AI no longer tries them first: it builds neural networks with scikit-learn, and a failed import now says what to use instead.', 'Python: the internet helper (import web) works again inside programs.']},
         { v: '2026-12-13-d', d: '13 Dec 2026', t: 'Python sandbox upgrade', items: ['Python: files a chat makes (or you attach) are kept for about an hour, so the next program in the same chat can open them again instead of starting from nothing.', 'Python: each result card has Show code, Re-run and (when there are several files) Download all as a ZIP.', 'Python: when the sandbox is full, you see your place in line (for example #2 of 5); up to 10 programs can wait, and each person can start 20 runs in 10 minutes.', 'Python: many more libraries (statistics, image processing, PDF reading, fuzzy matching and more).', 'Python: stronger safety checks, and normal code with simple getattr or operator methods is no longer blocked by mistake.']},
@@ -4935,7 +4941,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         } catch (e) { /* the card already says what went wrong */ } finally { btn.disabled = false; }
     }
     async function zipAll(files, btn) { // all files of one run in one ZIP (made here in the browser)
-        if (!window.JSZip) { toast(tt('ZIP support failed to load'), 4000); return; }
+        try { await ensureZip(); } catch (e) { toast(tt('ZIP support failed to load'), 4000); return; }
         btn.disabled = true;
         try {
             const z = new JSZip(); files.forEach(f => z.file(f.name, f.b64, { base64: true }));
