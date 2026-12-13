@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import OpenAI from 'openai';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -432,10 +433,37 @@ app.use((req, res, next) => {
 // Serve only the page and /assets, not the whole repo (Index.js, package.json, etc.)
 const htmlFile = ['index.html', 'Index.html'].find(f => fs.existsSync(path.join(__dirname, f)));
 app.get('/ping', (req, res) => res.type('text').send('ok')); // tiny reply for uptime pingers (cron-job.org)
-app.get('/', (req, res) => {
+// Round 63: the page is about 930 KB of text. It is compressed ONCE in the background (Brotli and gzip, no extra package) and the small version is sent
+// to browsers that accept it (about 220 KB instead of 930 KB). Until the compressed copy is ready, or if the file changes, the plain file is sent.
+// Repeat visits: the browser asks "has it changed?" and gets a tiny 304 answer (the ETag changes only when the file changes).
+let pageCopy = null, pageBuilding = 0;
+function buildPageCopy(file, mtime) {
+    if (pageBuilding === mtime) return;
+    pageBuilding = mtime;
+    const raw = fs.readFileSync(file), tag = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16);
+    zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, (e1, br) => {
+        zlib.gzip(raw, { level: 9 }, (e2, gz) => {
+            if (e1 || e2) { console.warn('⚠️ Could not compress the page; sending it as is.', (e1 || e2).message); return; }
+            pageCopy = { mtime, raw, br, gz, tag };
+            console.log(`✅ Page compressed: ${(raw.length / 1024) | 0} KB -> ${(br.length / 1024) | 0} KB (br), ${(gz.length / 1024) | 0} KB (gzip).`);
+        });
+    });
+}
+function servePage(req, res) {
     if (!htmlFile) return res.status(500).send('index.html is missing.');
-    res.sendFile(path.join(__dirname, htmlFile));
-});
+    const file = path.join(__dirname, htmlFile);
+    let st; try { st = fs.statSync(file); } catch (e) { return res.status(500).send('index.html is missing.'); }
+    if (!pageCopy || pageCopy.mtime !== st.mtimeMs) { try { buildPageCopy(file, st.mtimeMs); } catch (e) { /* fall back to the plain file */ } }
+    if (!pageCopy || pageCopy.mtime !== st.mtimeMs) return res.sendFile(file); // not ready yet
+    const ae = String(req.headers['accept-encoding'] || ''), enc = /\bbr\b/.test(ae) ? 'br' : /\bgzip\b/.test(ae) ? 'gz' : 'raw';
+    const etag = `"${pageCopy.tag}-${enc}"`;
+    res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: etag, Vary: 'Accept-Encoding' });
+    if (req.headers['if-none-match'] === etag) return res.status(304).end();
+    if (enc !== 'raw') res.set('Content-Encoding', enc === 'br' ? 'br' : 'gzip');
+    return res.send(pageCopy[enc]);
+}
+app.get('/', servePage);
+if (htmlFile) { try { const st0 = fs.statSync(path.join(__dirname, htmlFile)); buildPageCopy(path.join(__dirname, htmlFile), st0.mtimeMs); } catch (e) { /* built on the first visit instead */ } }
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 // Round 20: service worker (notifications that work on phones) and web app manifest (Install button)
 app.get('/sw.js', (req, res) => {
