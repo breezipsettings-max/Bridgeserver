@@ -4885,7 +4885,10 @@ let noteOutputs = function (c, files) {                     // remember the name
     const wsId = () => { const c = activeChat(); return c && c.id ? String(c.id).slice(0, 80) : ''; };   // the chat id: files this chat made are kept for about an hour and come back in in/
     // Runs one program as a background job and waits for the answer: resolves { r, j } like the old single request did. resumeId picks up a job that was started before a reload.
     async function sbRun(code, stdin, inputs, signal, onNote, resumeId, onId) {
-        const sleep = ms => new Promise((res, rej) => { const t = setTimeout(res, ms); if (signal) { if (signal.aborted) { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); } else signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); }, { once: true }); } });
+        // Waits ms, but wakes early when the tab becomes visible again or the network comes back (a phone that slept or a throttled tab must not leave the run looking stuck).
+        const sleep = ms => new Promise((res, rej) => { const wakeUp = () => { if (!document.hidden) { clearTimeout(t); done(); res(); } }; const done = () => { document.removeEventListener('visibilitychange', wakeUp); window.removeEventListener('online', wakeUp); }; const t = setTimeout(() => { done(); res(); }, ms); document.addEventListener('visibilitychange', wakeUp); window.addEventListener('online', wakeUp); if (signal) { if (signal.aborted) { clearTimeout(t); done(); rej(new DOMException('Aborted', 'AbortError')); } else signal.addEventListener('abort', () => { clearTimeout(t); done(); rej(new DOMException('Aborted', 'AbortError')); }, { once: true }); } });
+        // One status check with its own 15 s limit: a request that hangs (dead mobile connection, sleeping tab) used to freeze the card on "Python is running" until a reload.
+        const pollOnce = async url => { const c = new AbortController(), tm = setTimeout(() => c.abort(), 15000), onAb = () => c.abort(); if (signal) { if (signal.aborted) c.abort(); else signal.addEventListener('abort', onAb, { once: true }); } try { return await fetch(url, { cache: 'no-store', signal: c.signal }); } finally { clearTimeout(tm); if (signal) signal.removeEventListener('abort', onAb); } };
         let id = resumeId;
         try {
             if (!id) {
@@ -4903,11 +4906,11 @@ let noteOutputs = function (c, files) {                     // remember the name
                 await sleep(first ? 600 : 1500); first = false;
                 let v;
                 try {
-                    const r = await fetch('/api/sandbox/job/' + id, { cache: 'no-store', signal });
+                    const r = await pollOnce('/api/sandbox/job/' + id);
                     if (r.status === 404) return { r, j: { ok: false, gone: true, error: 'This run is no longer on the server (the service restarted, or the result expired).' } };
                     if (r.status === 429) continue;
                     v = await r.json(); misses = 0;
-                } catch (e) { if (e.name === 'AbortError') throw e; if (++misses > 25) throw e; continue; }
+                } catch (e) { if (signal && signal.aborted) throw e; if (++misses > 25) throw e; continue; }   // a timed-out check is just a miss; only the person's Stop ends the wait
                 if (onNote) onNote(v);
                 if (v.state === 'done') return { r: { ok: true, status: 200 }, j: v.result || { ok: false, error: 'The run finished without a result.' } };
                 if (v.state === 'cancelled') return { r: { ok: true, status: 200 }, j: { ok: false, error: 'The run was cancelled.' } };
