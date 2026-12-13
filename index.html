@@ -5632,7 +5632,7 @@ extraSystem = function () {
     // ---- what goes to the cloud (never the PIN, locked chats, incognito chats, picture data or file contents)
     const slim = c => ({ id: c.id, title: c.title, updated: c.updated, starred: c.starred, archived: c.archived, folder: c.folder, gemId: c.gemId, charId: c.charId, projectId: c.projectId, messages: (c.messages || []).filter(m => !m.tool).map(m => Object.assign({}, m, m.attachments ? { attachments: m.attachments.map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size })) } : {})) });
     const cloudChats = () => chats.filter(c => !c.incognito && !c.locked && c.messages && c.messages.length);
-    const cloudPrefs = () => { const p = Object.assign({}, prefs); delete p.pin; delete p.wnSeen; return p; };
+    const cloudPrefs = () => { const p = Object.assign({}, prefs); delete p.pin; delete p.wnSeen; delete p.cloudAt; delete p.syncAt; delete p.modAt; delete p.cloudAuto; delete p.cloudSync; return p; };
     const synced = () => lsGet(SYN_KEY, {});
     let working = false;
     async function backup(all, quiet) {
@@ -5645,7 +5645,7 @@ extraSystem = function () {
                 rows.push({ kind: 'chat', id: c.id, data: d, updated_at: new Date(c.updated || Date.now()).toISOString() });
             });
             const nChats = rows.length;
-            if (all || rows.length || !prefs.cloudAt) rows.push({ kind: 'prefs', id: 'main', data: cloudPrefs(), updated_at: new Date().toISOString() });   // settings only go up with a manual backup or when chats go up too
+            if (all || rows.length || !prefs.cloudAt || (prefs.modAt || 0) > (prefs.cloudAt || 0)) rows.push({ kind: 'prefs', id: 'main', data: cloudPrefs(), updated_at: new Date(prefs.modAt || Date.now()).toISOString() });   // settings only go up with a manual backup or when chats go up too
             for (let i = 0; i < rows.length;) {   // send in small batches so one request never gets huge
                 let n = 0, size = 0; while (i + n < rows.length && n < 20 && size < 1500000) { size += JSON.stringify(rows[i + n].data).length; n++; }
                 await api('/rest/v1/user_data?on_conflict=user_id,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + n)) });
@@ -5709,7 +5709,7 @@ extraSystem = function () {
     rr.insertAdjacentHTML('afterend',
         '<div class="row" id="acct-row"><div><span class="lbl">Account</span><small id="acct-sub"></small></div><span class="acct-in" id="acct-ctl"></span></div>' +
         '<div class="row" id="cloud-row"><div><span class="lbl">Back up chats to my account</span><small id="cloud-sub">Copies your chats and settings to your account so you can restore them on another device. This device stays the main copy. Locked chats, incognito chats, the PIN, pictures and file contents are not sent.</small></div><span class="acct-in"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="switch" id="cloud-auto"> <span>Auto</span></label><button class="btn" id="cloud-now" type="button">Back up now</button></span></div>' +
-        '<div class="row" id="cloud-row2"><div><span class="lbl">Restore from my account</span><small>Adds your saved chats to this device and replaces its settings.</small></div><span class="acct-in"><button class="btn" id="cloud-restore" type="button">Restore</button><button class="btn" id="cloud-wipe" type="button">Delete cloud data</button></span></div>');
+        '<div class="row" id="cloud-row2"><div><span class="lbl">Delete my cloud data</span><small>Removes everything saved in your account. Chats on this device stay.</small></div><span class="acct-in"><button class="btn" id="cloud-restore" type="button">Restore</button><button class="btn" id="cloud-wipe" type="button">Delete cloud data</button></span></div>');
     function paint() {
         const ctl = $('#acct-ctl'); if (!ctl) return;
         const on = signedIn();
@@ -5749,7 +5749,7 @@ extraSystem = function () {
     // newer there, sends the ones that are newer here, and applies deletions. The newest copy of a chat wins (by the chat's own "updated" time). A deleted chat leaves a small marker row
     // (data.deleted = true) so the other devices remove it instead of sending it back. Settings are NOT synced automatically (use Restore). Locked, incognito and Python (tool) messages stay local.
     const DEL_KEY = 'cse.sb.dels';
-    const syncOn = () => prefs.cloudSync === undefined ? !!prefs.cloudAuto : !!prefs.cloudSync;
+    const syncOn = () => true;   // always on while signed in
     const markDel = id => { const d = lsGet(DEL_KEY, {}); d[id] = Date.now(); lsSet(DEL_KEY, d); };
     let syncing = false, syncT = 0;
     const scheduleSync = () => { clearTimeout(syncT); syncT = setTimeout(() => syncNow(true), 2500); };
@@ -5807,6 +5807,18 @@ extraSystem = function () {
             // 4. take the deletions
             drop.forEach(id => { const k = chats.findIndex(c => c.id === id); if (k >= 0) { chats.splice(k, 1); changed = true; if (id === activeId) { activeId = null; activeGone = true; } } const sy = synced(); delete sy[id]; lsSet(SYN_KEY, sy); });
             if (changed) { saveChats(); renderList(); if (activeGone || (activeNew && !busy)) renderThread(); }
+            // 4b. settings (profile photo, name, look): the newest copy wins; anything blank here is filled from the cloud
+            try {
+                const pr = await api('/rest/v1/user_data?select=data,updated_at&kind=eq.prefs&id=eq.main&limit=1');
+                const row = pr && pr[0];
+                if (row && row.data && typeof row.data === 'object') {
+                    const t = Date.parse(row.updated_at) || 0, newer = t > (prefs.modAt || 0), blank = v => v === undefined || v === null || v === '';
+                    let pc = false;
+                    Object.keys(row.data).forEach(k => { const cv = row.data[k]; if (PVOL.includes(k) || blank(cv)) return; if ((newer || blank(prefs[k])) && JSON.stringify(prefs[k]) !== JSON.stringify(cv)) { prefs[k] = cv; pc = true; } });
+                    if (newer) ['photo', 'name'].forEach(k => { if (blank(row.data[k]) && !blank(prefs[k])) { delete prefs[k]; pc = true; } });
+                    if (pc) { prefs.modAt = newer ? t : Date.now(); if (newer) prefs.cloudAt = Date.now(); savePrefs(); applyLook(); refreshProfile(); lastPrefSig = prefSig(); }
+                }
+            } catch (e) { /* settings sync is best effort */ }
             // 5. send what is newer here
             syncing = false; await backup(false, true); syncing = true;
             prefs.syncAt = Date.now(); savePrefs();
@@ -5821,13 +5833,18 @@ extraSystem = function () {
     paint = function () {
         _paint69.apply(this, arguments);
         const r = $('#sync-row'); if (!r) return;
-        r.hidden = !signedIn(); $('#sync-on').checked = syncOn(); $('#sync-now').disabled = syncing || working;
+        r.hidden = true; $('#cloud-row').hidden = true; $('#cloud-restore').hidden = true; if (signedIn()) $('#acct-sub').textContent = tt('Signed in as') + ' ' + ses.user.email + '. ' + tt('Your chats and settings sync automatically.'); $('#sync-on').checked = syncOn(); $('#sync-now').disabled = syncing || working;
         $('#sync-sub').textContent = tt('Keeps the chats of this account the same on every device you sign in on: new and changed chats arrive within about a minute, and a chat you delete is deleted everywhere. The newest copy of a chat wins. Settings are not synced (use Restore). Locked chats, incognito chats and Python results stay on the device.') + (prefs.syncAt && syncOn() ? ' ' + tt('Last sync') + ': ' + fmtAt(prefs.syncAt) + '.' : '');
     };
     setInterval(() => { if (!document.hidden && !busy && signedIn() && syncOn()) syncNow(true); }, 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && signedIn() && syncOn()) scheduleSync(); });
     window.addEventListener('online', () => { if (signedIn() && syncOn()) scheduleSync(); });
     if (signedIn() && syncOn()) scheduleSync();
+    const PVOL = ['cloudAt', 'syncAt', 'modAt', 'pin', 'wnSeen', 'cloudAuto', 'cloudSync'];
+    const prefSig = () => JSON.stringify(Object.keys(prefs).filter(k => !PVOL.includes(k)).sort().map(k => [k, prefs[k]]));
+    if (prefs.modAt === undefined) { prefs.modAt = (prefs.photo || prefs.name) ? Date.now() : 0; savePrefs(); }
+    let lastPrefSig = prefSig();
+    setInterval(() => { const g = prefSig(); if (g === lastPrefSig) return; lastPrefSig = g; prefs.modAt = Date.now(); savePrefs(); if (signedIn()) scheduleSync(); }, 4000);
     paint(); fromHash();
     window.addEventListener('hashchange', fromHash);
 }
