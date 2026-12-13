@@ -4349,8 +4349,9 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-l', d: '13 Dec 2026', t: 'Less crowded on a phone', items: ['Phone top bar: the extra buttons (activity, files, share, side panel, incognito, search, ping) fold behind one arrow button that opens a list.', 'Phone message box: Web, Think and the model name fold behind one arrow button. It shows a dot while Web or Think is on.', 'Phone: the buttons under a reply wrap onto a second line instead of being cut off.'] },
         { v: '2026-12-13-k', d: '13 Dec 2026', t: 'Chat files', items: ['Top bar: a Files button (page icon) lists everything in the chat: the files the AI wrote (Artifacts, with Download all) and the files you attached (Content).', 'Top bar: a Show side panel / Hide side panel button. Both buttons only appear when the chat has files, yours or the AI\'s.'] },
-        { v: '2026-12-13-j', d: '13 Dec 2026', t: 'Files panel', items: ['Download all: when the AI writes several files in one reply, a Download all button makes one ZIP.', 'Files panel: file icons on the tabs, the + button sits next to the tabs, Expand (full screen) and Hide side panel buttons.', 'Files panel: file type label, and Copy has a menu with Download as ... and Print as PDF.'] },
+        { v: '2026-12-13-j', d: '13 Dec 2026', t: 'Files panel, items: ['Download all: when the AI writes several files in one reply, a Download all button makes one ZIP.', 'Files panel: file icons on the tabs, the + button sits next to the tabs, Expand (full screen) and Hide side panel buttons.', 'Files panel: file type label, and Copy has a menu with Download as ... and Print as PDF.'] },
         { v: '2026-12-13-i', d: '13 Dec 2026', t: 'File cards', items: ['File cards: a file the AI writes now shows as a card (name and type) instead of a long code box. Click it to open the panel.', 'Files panel: opens by itself when the AI finishes a file (wide screens).', 'Python files: text files a program saves (for example .py) have an Open button next to the download link.', 'AI: asked to create a file, it now writes the file in the chat instead of running a program that writes it.'] },
         { v: '2026-12-13-h', d: '13 Dec 2026', t: 'Files panel', items: ['Files panel: a file the AI writes (File: name.ext) opens in a side panel with the Open button on its code box.', 'Files panel: tabs for several files, Code and Preview (live for .html, .svg and .md), Copy, Download and Edit.', 'Files panel: when the AI sends a new version of an open file, the panel updates. The + button lists the other files of the chat.', 'Files panel: on a wide screen it sits beside the chat and its edge can be dragged; on a phone it covers the screen.'] },
         { v: '2026-12-13-g', d: '13 Dec 2026', t: 'Faster loading', items: ['The page is now sent compressed, about 4 times smaller (roughly 240 KB instead of 930 KB), so it opens faster, most of all on a phone or a slow connection.', 'The ZIP reader is no longer loaded at the start. It is fetched only when you attach a ZIP, Word, PowerPoint or Excel file, or press Download all.'] },
@@ -6492,6 +6493,61 @@ filesBtn.onclick = openFilesPop;
     document.head.append(st);
 }
 setTimeout(fpBtnRefresh, 600);
+
+/* ---------- Round 68: phone layout. Extra buttons fold behind one chevron button that opens a list ---------- */
+function makeCollapser(cfg) {
+    const more = el('button', 'icon-btn more-btn'); more.type = 'button'; more.id = cfg.id; more.title = cfg.title; more.setAttribute('aria-label', cfg.title); more.setAttribute('aria-expanded', 'false'); more.innerHTML = icon('down'); more.hidden = true;
+    cfg.place(more);
+    let pop = null, saved = [], off = null;
+    const hide = () => { if (!pop) return; pop.hidden = true; more.setAttribute('aria-expanded', 'false'); if (off) { document.removeEventListener('mousedown', off, true); document.removeEventListener('keydown', off, true); off = null; } };
+    const show = () => {
+        if (!pop) return; pop.hidden = false; more.setAttribute('aria-expanded', 'true');
+        const r = more.getBoundingClientRect();
+        if (cfg.up) { pop.style.bottom = Math.round(innerHeight - r.top + 8) + 'px'; pop.style.top = 'auto'; pop.style.left = Math.max(8, Math.round(r.left - 8)) + 'px'; pop.style.right = 'auto'; }
+        else { pop.style.top = Math.round(r.bottom + 6) + 'px'; pop.style.bottom = 'auto'; pop.style.right = '10px'; pop.style.left = 'auto'; }
+        off = ev => { if (ev.type === 'keydown') { if (ev.key === 'Escape') hide(); } else if (!pop.contains(ev.target) && !more.contains(ev.target)) hide(); };
+        setTimeout(() => { if (off) { document.addEventListener('mousedown', off, true); document.addEventListener('keydown', off, true); } }, 0);
+    };
+    more.onclick = () => { if (pop && !pop.hidden) hide(); else show(); };
+    function collapse() {
+        if (pop) return;
+        pop = el('div', 'mini-pop ' + cfg.cls); pop.hidden = true; document.body.append(pop); saved = [];
+        cfg.ids.map(i => document.getElementById(i)).filter(Boolean).forEach(n => { saved.push({ n, parent: n.parentNode, next: n.nextSibling }); pop.append(n); });
+        pop.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(hide, 0); });
+        more.hidden = false;
+    }
+    function expand() {
+        if (!pop) return; hide();
+        saved.reverse().forEach(x => x.parent.insertBefore(x.n, x.next && x.next.parentNode === x.parent ? x.next : null));
+        saved = []; pop.remove(); pop = null; more.hidden = true;
+    }
+    return { more, apply: phone => (phone ? collapse() : expand()) };
+}
+const topMore = makeCollapser({ id: 'top-more', title: 'More', cls: 'top-pop', up: false, ids: ['act-btn', 'files-btn', 'share-btn', 'panel-btn', 'incog-btn', 'find-btn', 'usage'], place: b => ($('#chat-title').closest('.title-wrap') || $('#chat-title')).after(b) });
+const compMore = makeCollapser({ id: 'comp-more', title: 'Web, Think and model', cls: 'comp-pop', up: true, ids: ['web-btn', 'think-btn', 'model-chip'], place: b => $('#web-btn').before(b) });
+{
+    const dot = () => compMore.more.classList.toggle('on', ['web-btn', 'think-btn'].some(i => { const n = document.getElementById(i); return n && (n.getAttribute('aria-pressed') === 'true' || n.classList.contains('on')); }));
+    ['web-btn', 'think-btn'].forEach(i => new MutationObserver(dot).observe(document.getElementById(i), { attributes: true, attributeFilter: ['aria-pressed', 'class'] })); dot();
+    const mq = matchMedia('(max-width: 640px)');
+    const run = () => { topMore.apply(mq.matches); compMore.apply(mq.matches); };
+    (mq.addEventListener ? mq.addEventListener('change', run) : mq.addListener(run)); run();
+    const st = document.createElement('style');
+    st.textContent = [
+        '.more-btn svg{width:18px;height:18px}',
+        '#comp-more.on{color:var(--accent);position:relative}#comp-more.on::after{content:"";position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--accent)}',
+        '.mini-pop{position:fixed;z-index:75;display:flex;flex-direction:column;gap:2px;min-width:220px;max-width:min(92vw,320px);max-height:70dvh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:0 10px 32px rgba(0,0,0,.28)}',
+        '.mini-pop[hidden]{display:none}',
+        '.mini-pop .icon-btn{display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;height:auto;min-height:44px;padding:8px 12px;border-radius:10px;text-align:left}',
+        '.mini-pop .icon-btn[hidden]{display:none}',
+        '.mini-pop .icon-btn::after{content:attr(title);font-size:14px;color:var(--ink);white-space:normal}',
+        '.mini-pop .icon-btn.on{background:var(--raised)}',
+        '.mini-pop .model-chip{display:block;width:100%;max-width:none;min-height:44px;padding:10px 12px;text-align:left;font-size:14.5px;white-space:normal}',
+        '.mini-pop .model-chip[aria-pressed=true],.mini-pop .model-chip.on{color:var(--accent);background:var(--raised);font-weight:600}',
+        '.mini-pop .usage{display:block;padding:8px 12px;font-size:12.5px;color:var(--muted)}',
+        '@media (max-width:640px){.actions{flex-wrap:wrap}.top .title-wrap{min-width:0;flex:1 1 auto}}'
+    ].join('\n');
+    document.head.append(st);
+}
 
 /* ---------- Round 64: translation seed for the newest texts (chips, cards, suggestion window, files panel) ---------- */
 const R63_SEED = ["Categories", "Type", "At least 5 characters", "For bug reports we also send your browser, screen size and app version. Nothing from your chats.", "Add a screenshot", "Remove", "Your name or how to reach you (optional)", "Send", "Cancel", "Sending…", "Got an idea or found a bug? It goes straight to the site owner on Discord. Your chats and files are not attached. Please do not write passwords or private details.", "Code", "Make a small tool", "Describe it and get working code", "Create", "Write a short story", "Pick the idea, I write the tale", "Brainstorm ideas", "Lots of options, no filter", "Name something", "A project, a pet, a band, a shop", "Build a world", "Characters, places and a plot hook", "Write", "Draft an email", "Say who it is for and what you need", "Polish my writing", "Paste a text, get a cleaner version", "Summarize a text", "Short version of something long", "Write a cover letter", "From a job post and a few facts", "Learn", "Explain a topic", "Plain words, then go deeper", "Quiz me", "Test what you know, one question at a time", "Make a study plan", "A schedule that fits your time", "Life stuff", "Plan my day", "Turn a messy list into a schedule", "Idea", "Tell us your idea. What would you like to see?", "Bug report", "What went wrong? What did you do, and what did you expect to happen?", "Something else", "Tell us what is on your mind.", "Open", "Preview", "Copy", "Download", "Edit", "Files in this chat", "Close panel", "Close file", "No other files in this chat.", "Open in the side panel", "Files panel", "Edit this in a bigger window, or ask the AI to change it"];
