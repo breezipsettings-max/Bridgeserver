@@ -310,35 +310,40 @@ for (let n = 1; n <= 8; n++) {
 const FREE = {};
 for (const d of FREE_DEFS) {
     const apiKey = process.env[d.key], model = process.env[d.model] || d.dflt;
-    if (apiKey && model) FREE[d.id] = { ...d, modelName: model, client: new OpenAI({ apiKey, baseURL: d.url, maxRetries: 0 }) };
+    // Models to try next when one runs out: the provider's *_MODELS list (the same variable that fills 'Your favorites'). Free limits are per MODEL, so rotating inside one account is allowed and adds capacity.
+    const rot = String(process.env[d.key.replace(/_API_KEY$/, '') + '_MODELS'] || '').split(',').map(x => x.trim()).filter(x => /^[\w.:@\/+-]{1,200}$/.test(x));
+    if (!rot.length && d.id === 'groq') rot.push('openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b');
+    if (apiKey && model) FREE[d.id] = { ...d, modelName: model, rot, client: new OpenAI({ apiKey, baseURL: d.url, maxRetries: 0 }) };
 }
 // A free provider that says "too many requests" (429, often with an EMPTY body: that is how a used-up free quota looks) rests for a while, so the next replies
 // skip it at once instead of failing the same way every time. The wait grows if it keeps failing and is cleared by the first good reply.
 const freeRest = {};   // provider id -> { until, n }
-const resting = id => (freeRest[id] ? freeRest[id].until : 0) > Date.now();
+const restKey = (id, m) => id + '|' + m;
+const restingKey = (id, m) => (freeRest[restKey(id, m)] ? freeRest[restKey(id, m)].until : 0) > Date.now();
+const resting = id => { const f = FREE[id]; return !!f && [f.modelName, ...(f.rot || [])].every(m => restingKey(id, m)); };   // a provider rests only when ALL its models rest
 const hdr = (e, name) => { try { const h = e && e.headers; if (!h) return ''; return String(typeof h.get === 'function' ? (h.get(name) || '') : (h[name] || '')); } catch (x) { return ''; } };
 function freeFailure(p, e) {   // turns a provider error into a plain sentence (this is what the page shows in its notice)
-    const st = Number(e && e.status) || 0, prev = freeRest[p.id] || { n: 0 };
+    const st = Number(e && e.status) || 0, rk = restKey(p.id, p.modelName), prev = freeRest[rk] || { n: 0 };
     const raw = String((e && e.message) || e || '').replace(/^\d{3}\s+/, '');
     if (st === 429 || st === 402) {
         const ra = Number(hdr(e, 'retry-after')), n = Math.min(prev.n + 1, 5);
         const secs = ra > 0 ? Math.min(Math.max(Math.round(ra), 30), 3600) : Math.min(90 * 2 ** (n - 1), 1800);
-        freeRest[p.id] = { until: Date.now() + secs * 1000, n };
+        freeRest[rk] = { until: Date.now() + secs * 1000, n };
         const why = /no body|status code/i.test(raw) ? '' : ': ' + raw.slice(0, 70);
         return new Error(`its free quota or rate limit is used up for now${why}. It rests ${secs >= 120 ? Math.round(secs / 60) + ' min' : secs + ' s'}`);
     }
     if (st === 503 || (st >= 500 && /overload|high demand|unavailable|busy/i.test(raw))) {   // 'many people are using it': busy for a moment, not out of quota
         const n = Math.min(prev.n + 1, 4), secs = 20 * n;
-        freeRest[p.id] = { until: Date.now() + secs * 1000, n };
+        freeRest[rk] = { until: Date.now() + secs * 1000, n };
         return new Error(`the model is busy right now (many people are using it). It rests ${secs} s`);
     }
     if (st === 401 || st === 403) return new Error('the API key was refused. Check the key on Render');
-    if (st === 404) return new Error('that model was not found. Check the model name');
+    if (st === 404) { freeRest[rk] = { until: Date.now() + 10 * 60000, n: 1 }; return new Error('that model was not found. Check the model name'); }
     if (st >= 500) return new Error('the provider has a problem right now');
     return e;
 }
 const labelOf = n => n === 'kilo' ? 'Kilo Auto' : n === 'cloudflare' ? 'Cloudflare' : (FREE[n]?.label || n);
-async function streamFree(p, messages, system, signal, onDelta, onThought) {
+async function streamFreeOne(p, messages, system, signal, onDelta, onThought) {
     const vision = !!p.vision && messages.some(m => m.images?.length);
     const ctl = new AbortController();
     const onAbort = () => ctl.abort();
@@ -354,7 +359,7 @@ async function streamFree(p, messages, system, signal, onDelta, onThought) {
             if (thought) { gotData(); onThought(thought); }
             if (d.content) { gotData(); onDelta(d.content); }
         }
-        delete freeRest[p.id];   // it answered: no more resting
+        delete freeRest[restKey(p.id, p.modelName)];   // it answered: no more resting
     } catch (e) {
         if (!signal.aborted && ctl.signal.aborted) throw new Error(`no answer within ${FREE_FIRST_TOKEN_MS / 1000}s`);
         if (signal.aborted) throw e;
@@ -363,6 +368,23 @@ async function streamFree(p, messages, system, signal, onDelta, onThought) {
         gotData();
         signal.removeEventListener('abort', onAbort);
     }
+}
+
+// Tries the provider's models one after the other: a model that is out of quota or busy is skipped silently and the next one answers (only before any text was sent).
+async function streamFree(p, messages, system, signal, onDelta, onThought) {
+    const models = [...new Set([p.modelName, ...(p.rot || [])])];
+    const free = models.filter(m => !restingKey(p.id, m)), list = free.length ? free : [models[0]];
+    let got = false, lastErr = null;
+    const od = t => { got = true; onDelta(t); };
+    for (const m of list) {
+        try { return await streamFreeOne({ ...p, modelName: m }, messages, system, signal, od, onThought); }
+        catch (e) {
+            lastErr = e;
+            if (signal.aborted || got || !/free quota or rate limit|busy right now|model was not found/.test(String(e && e.message))) throw e;
+            console.warn(`[${p.id}] ${m} skipped: ${e.message}`);
+        }
+    }
+    throw lastErr;
 }
 
 // ---------- App ----------
