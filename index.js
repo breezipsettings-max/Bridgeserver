@@ -908,6 +908,9 @@ const FEEDBACK_KINDS = { idea: '💡 Idea', bug: '🐞 Bug report', other: '💬
 // ---------- Python sandbox (a SEPARATE Render service that holds no keys; see the fva-sandbox repo) ----------
 const SANDBOX_URL = String(process.env.SANDBOX_URL || '').replace(/\/+$/, ''), SANDBOX_KEY = process.env.SANDBOX_KEY || '';
 const SANDBOX_DAILY = Number(process.env.SANDBOX_DAILY) || 600;
+const SB_QUEUE_MAX = Math.max(1, Number(process.env.SANDBOX_QUEUE_MAX) || 10);                  // programs that may WAIT in line at the same time; one more is told that the sandbox is full
+const SB_USER_RUNS = Math.max(1, Number(process.env.SANDBOX_USER_RUNS) || 20);                  // runs one person may start ...
+const SB_USER_WINDOW = Math.max(1, Number(process.env.SANDBOX_USER_MINUTES) || 10) * 60000;     // ... in this many minutes; after that the sandbox is "busy" for that person
 let sandboxDay = '', sandboxUsed = 0;
 const sandboxOn = () => !!(SANDBOX_URL && SANDBOX_KEY);
 // What the sandbox has installed and allows (read from its /info, kept 30 minutes). The page tells the AI exactly this, so it never promises a library that is not there.
@@ -919,7 +922,7 @@ async function getSandboxInfo() {
         const r = await fetch(SANDBOX_URL + '/info', { headers: { 'X-Sandbox-Key': SANDBOX_KEY }, signal: AbortSignal.timeout(8000) });
         if ((r.headers.get('content-type') || '').includes('application/json')) {
             const j = await r.json();
-            if (j && j.ok) { sandboxInfo = { python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 60).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), limits: { seconds: Number(j.limits && j.limits.seconds) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
+            if (j && j.ok) { sandboxInfo = { python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 90).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), limits: { seconds: Number(j.limits && j.limits.seconds) || 0, workspaceMinutes: Number(j.limits && j.limits.workspaceMinutes) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
         }
     } catch (e) { /* asleep or an older sandbox: the page falls back to its built-in text */ }
     return sandboxInfo;
@@ -938,7 +941,7 @@ function sbPrepare(req, res) {
     const code = req.body && req.body.code;
     if (typeof code !== 'string' || !code.trim()) { res.status(400).json({ ok: false, error: 'No code to run.' }); return null; }
     if (code.length > 40000) { res.status(413).json({ ok: false, error: 'That program is too long to run here.' }); return null; }
-    if (!hit(`sb:${req.ip}`, 12, 60000) || !hit(`sbd:${req.ip}`, 200, 86400000)) { res.status(429).json({ ok: false, error: 'You ran code a lot just now. Please wait a bit and try again.' }); return null; }
+    if (!hit(`sb:${req.ip}`, SB_USER_RUNS, SB_USER_WINDOW) || !hit(`sbd:${req.ip}`, 200, 86400000)) { res.status(429).json({ ok: false, error: `The sandbox is busy for you right now: ${SB_USER_RUNS} runs in ${Math.round(SB_USER_WINDOW / 60000)} minutes is the limit. Please wait a few minutes and try again.` }); return null; }
     // optional: text for input() / sys.stdin, and the user's attached files (they appear in the folder in/ for the program)
     const stdinText = typeof req.body.stdin === 'string' ? req.body.stdin.slice(0, 20000) : '';
     let inputs = [], inBytes = 0;
@@ -951,11 +954,14 @@ function sbPrepare(req, res) {
     if (sandboxDay !== today) { sandboxDay = today; sandboxUsed = 0; }
     if (sandboxUsed >= SANDBOX_DAILY) { res.status(429).json({ ok: false, error: 'Python has reached its limit for today. It resets at midnight UTC.' }); return null; }
     sandboxUsed++;
-    return { code, stdinText, inputs };
+    // The chat's id becomes an unguessable workspace id (only this server can make it), so files from earlier runs of THE SAME chat come back in in/
+    const wsRaw = typeof req.body.ws === 'string' ? req.body.ws.slice(0, 80) : '';
+    const ws = wsRaw ? crypto.createHmac('sha256', SANDBOX_KEY).update('ws:' + wsRaw).digest('hex').slice(0, 32) : '';
+    return { code, stdinText, inputs, ws };
 }
 // Sends one program to the sandbox and waits for the answer. The sandbox may be asleep (about a minute to wake), so it tries a few times;
 // only the code and the shared password are sent. Returns { status, body }, or null when the caller stopped waiting (isGone() / outer abort).
-async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, outer) {
+async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, outer, ws) {
     let last = 'The sandbox did not answer.';
     for (let i = 0; i < 6; i++) {
         if (isGone()) return null;
@@ -967,7 +973,7 @@ async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, o
         try {
             const r = await fetch(SANDBOX_URL + '/run', {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sandbox-Key': SANDBOX_KEY },
-                body: JSON.stringify({ code, stdin: stdinText, inputs }), signal: at.signal
+                body: JSON.stringify({ code, stdin: stdinText, inputs, ws: ws || undefined }), signal: at.signal
             });
             const ct = r.headers.get('content-type') || '';
             if (ct.includes('application/json')) {
@@ -977,7 +983,8 @@ async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, o
                 else if (!j.ok) return { status: 502, body: { ok: false, error: String(j.error || 'The sandbox could not run that.').slice(0, 200) } };
                 else {
                     const files = (Array.isArray(j.files) ? j.files : []).slice(0, 10).map(f => ({ name: String(f.name || 'file').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0, b64: String(f.b64 || '') }));
-                    return { status: 200, body: { ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, truncated: !!j.truncated, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files } };
+                    return { status: 200, body: { ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, truncated: !!j.truncated, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files,
+                        workspace: (Array.isArray(j.workspace) ? j.workspace : []).slice(0, 30).map(f => ({ name: String(f.name || '').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0 })) } };
                 }
             } else { last = 'The sandbox is waking up.'; if (setNote) setNote(last); } // Render shows an HTML loading page while a free service starts
         } catch (e) {
@@ -991,7 +998,7 @@ async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, o
 }
 app.post('/api/sandbox/run', async (req, res) => {   // the simple way (the Run button of older pages): wait here for the answer
     const p = sbPrepare(req, res); if (!p) return;
-    const out = await sandboxExec(p.code, p.stdinText, p.inputs, () => req.destroyed || res.writableEnded, null, 0, null);
+    const out = await sandboxExec(p.code, p.stdinText, p.inputs, () => req.destroyed || res.writableEnded, null, 0, null, p.ws);
     if (!out) { sandboxUsed = Math.max(0, sandboxUsed - 1); return; }
     if (out.status === 504) sandboxUsed = Math.max(0, sandboxUsed - 1);
     res.status(out.status).json(out.body);
@@ -1006,21 +1013,26 @@ let sbChain = Promise.resolve();
 const sbActive = j => j.state === 'queued' || j.state === 'running';
 function sbView(j) {
     const now = Date.now(), v = { ok: true, id: j.id, state: j.state, note: j.note || '', elapsedMs: (j.finished || now) - j.created };
-    if (j.state === 'queued') { const mine = [...sbJobs.values()].filter(x => sbActive(x) && x.created < j.created); v.ahead = mine.length; }
+    if (j.state === 'queued') {
+        const mine = [...sbJobs.values()].filter(x => sbActive(x) && x.created < j.created); v.ahead = mine.length;
+        v.waiting = [...sbJobs.values()].filter(x => x.state === 'queued').length; v.max = SB_QUEUE_MAX;
+        v.position = [...sbJobs.values()].filter(x => x.state === 'queued' && x.created < j.created).length + 1;   // the line is only shown when it exists: "#2 of 5"
+    }
     if (j.state === 'done') v.result = j.result;
     return v;
 }
 app.post('/api/sandbox/start', (req, res) => {
     if (!sandboxOn()) return res.status(503).json({ ok: false, error: 'Python is not switched on for this site yet.' });
     const active = [...sbJobs.values()].filter(sbActive);
-    if (active.filter(j => j.ip === req.ip).length >= 3 || active.length >= 20) return res.status(429).json({ ok: false, error: 'Several programs are already waiting. Please wait for them to finish.' });
+    if (active.filter(j => j.ip === req.ip).length >= 3) return res.status(429).json({ ok: false, error: 'Several of your programs are already waiting. Please wait for them to finish.' });
+    if (active.filter(j => j.state === 'queued').length >= SB_QUEUE_MAX) return res.status(429).json({ ok: false, error: `The sandbox is full right now (${SB_QUEUE_MAX} programs are waiting). Please try again in a minute.` });
     const p = sbPrepare(req, res); if (!p) return;
-    const job = { id: crypto.randomBytes(16).toString('hex'), ip: req.ip, state: 'queued', note: '', created: Date.now(), started: 0, finished: 0, result: null, ac: new AbortController(), code: p.code, stdin: p.stdinText, inputs: p.inputs };
+    const job = { id: crypto.randomBytes(16).toString('hex'), ip: req.ip, state: 'queued', note: '', created: Date.now(), started: 0, finished: 0, result: null, ac: new AbortController(), code: p.code, stdin: p.stdinText, inputs: p.inputs, ws: p.ws };
     sbJobs.set(job.id, job);
     sbChain = sbChain.then(async () => {
         if (job.state === 'cancelled') return;
         job.state = 'running'; job.started = Date.now();
-        const out = await sandboxExec(job.code, job.stdin, job.inputs, () => job.ac.signal.aborted, n => { job.note = n; }, Date.now() + SB_JOB_MAX_MS, job.ac.signal);
+        const out = await sandboxExec(job.code, job.stdin, job.inputs, () => job.ac.signal.aborted, n => { job.note = n; }, Date.now() + SB_JOB_MAX_MS, job.ac.signal, job.ws);
         job.code = null; job.inputs = null; job.finished = Date.now();
         if (job.state === 'cancelled' || !out) { job.state = 'cancelled'; sandboxUsed = Math.max(0, sandboxUsed - 1); return; }
         if (out.status === 504) sandboxUsed = Math.max(0, sandboxUsed - 1);
