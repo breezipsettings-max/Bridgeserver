@@ -858,6 +858,13 @@ app.post('/discord/interactions', (req, res) => {
     if (!discordVerified(req)) return res.status(401).send('invalid request signature');
     const i = req.body || {};
     if (i.type === 1) return res.json({ type: 1 }); // Discord's check that this address works
+    if (i.type === 3) { // a click on a button under a suggestion card: "Mark reviewed" / "Reopen"
+        const cid = String(i.data?.custom_id || '').split(':'), who = String(i.member?.user?.id || i.user?.id || '');
+        if (who !== DISCORD.owner) return res.json(ephemeral('This bot is private.'));
+        if (cid[0] !== 'fb' || (cid[1] !== 'rev' && cid[1] !== 'open')) return res.json(ephemeral('That button is not supported.'));
+        const kind = FEEDBACK_KINDS[cid[2]] ? cid[2] : 'other', done = cid[1] === 'rev';
+        return res.json({ type: 7, data: { embeds: [feedbackReview(i.message, kind, done)], components: feedbackButtons(kind, done), allowed_mentions: { parse: [] } } }); // type 7 = edit the card the button is on
+    }
     if (i.type !== 2) return res.json(ephemeral('That is not supported.'));
     const uid = String(i.member?.user?.id || i.user?.id || '');
     if (uid !== DISCORD.owner) return res.json(ephemeral('This bot is private.'));
@@ -904,7 +911,7 @@ async function notifyOwner(msg) {
     const inChannel = !!DISCORD.feedbackChannel;
     let ch = DISCORD.feedbackChannel;
     if (!ch) { if (!discordDm) discordDm = (await discordBot('POST', '/users/@me/channels', { recipient_id: DISCORD.owner })).id; ch = discordDm; }
-    try { await discordBot('POST', `/channels/${ch}/messages`, { content: (inChannel ? `<@${DISCORD.owner}> ` : '') + content, embeds: m.embeds, allowed_mentions: { parse: [], users: inChannel ? [DISCORD.owner] : [] } }, m.file); }
+    try { await discordBot('POST', `/channels/${ch}/messages`, { content: (inChannel ? `<@${DISCORD.owner}> ` : '') + content, embeds: m.embeds, components: m.components, allowed_mentions: { parse: [], users: inChannel ? [DISCORD.owner] : [] } }, m.file); }
     catch (e) {
         if (!inChannel) discordDm = '';
         if (/\b50007\b/.test(e.message)) console.warn('⚠️ The bot cannot send you a direct message. Add it to a server you are in (invite with scope "bot"), allow DMs from server members, or set DISCORD_FEEDBACK_CHANNEL_ID.');
@@ -914,6 +921,26 @@ async function notifyOwner(msg) {
 const feedbackSeen = new Map(); // text hash -> time (ignores the same text sent again within an hour)
 const FEEDBACK_KINDS = { idea: '💡 Idea', bug: '🐞 Bug report', other: '💬 Something else' };
 const FEEDBACK_COLORS = { idea: 0xf5b83d, bug: 0xe5484d, other: 0x6b7bff }; // the stripe on the Discord card
+const FEEDBACK_TITLES = { idea: '💡 New idea', bug: '🐞 Bug report', other: '💬 New message' };
+const FEEDBACK_GREY = 0x6b7280; // a card marked as reviewed
+// The kind of card is kept in the button's custom_id ("fb:rev:bug"), so the state lives in the Discord message itself: no database, and it survives a restart.
+function feedbackButtons(kind, reviewed) {
+    return [{ type: 1, components: [reviewed
+        ? { type: 2, style: 2, label: 'Reopen', emoji: { name: '↩️' }, custom_id: 'fb:open:' + kind }
+        : { type: 2, style: 3, label: 'Mark reviewed', emoji: { name: '✅' }, custom_id: 'fb:rev:' + kind }] }];
+}
+// Rebuilds the card from the message Discord sends back with the click. Text, fields and time are copied as they are.
+function feedbackReview(msg, kind, reviewed) {
+    const old = (msg && Array.isArray(msg.embeds) && msg.embeds[0]) || {};
+    const e = {
+        title: reviewed ? '✅ Reviewed' : FEEDBACK_TITLES[kind], description: old.description, color: reviewed ? FEEDBACK_GREY : FEEDBACK_COLORS[kind],
+        fields: (old.fields || []).map(f => f.inline ? { name: f.name, value: f.value, inline: true } : { name: f.name, value: f.value }),
+        timestamp: old.timestamp, footer: { text: 'Cluster AI Feedback' + (reviewed ? ' · Reviewed' : '') }
+    };
+    const att = msg && Array.isArray(msg.attachments) && msg.attachments[0];
+    if (att && att.filename) e.image = { url: 'attachment://' + att.filename }; // keeps the screenshot
+    return e;
+}
 // A screenshot arrives as a data URL from the page. Only real PNG/JPEG/WebP files up to 3.5 MB are accepted (checked by their first bytes, not by what the page claims).
 function feedbackShot(dataUrl) {
     const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+\/=]+)$/.exec(String(dataUrl || ''));
@@ -1098,9 +1125,9 @@ app.post('/api/feedback', async (req, res) => {
         if (info.length) fields.push({ name: 'Context', value: info.map(x => `**${x[0]}:** ${x[1]}`).join('\n').slice(0, 500) });
     }
     if (file) fields.push({ name: 'Screenshot', value: 'Attached below', inline: true });
-    const embed = { title: 'New suggestion', description: text, color: FEEDBACK_COLORS[kind], fields, timestamp: new Date().toISOString(), footer: { text: 'Cluster AI Feedback' } };
+    const embed = { title: FEEDBACK_TITLES[kind], description: text, color: FEEDBACK_COLORS[kind], fields, timestamp: new Date().toISOString(), footer: { text: 'Cluster AI Feedback' } };
     if (file) embed.image = { url: 'attachment://' + file.name };
-    try { await notifyOwner({ embeds: [embed], file }); feedbackSeen.set(key, now); res.json({ ok: true }); }
+    try { await notifyOwner({ embeds: [embed], components: feedbackButtons(kind, false), file }); feedbackSeen.set(key, now); res.json({ ok: true }); }
     catch (e) { console.error('[feedback]', e.message); res.status(502).json({ error: 'Could not send it right now. Please try again later.' }); }
 });
 
