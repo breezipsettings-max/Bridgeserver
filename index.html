@@ -88,7 +88,15 @@ button { cursor: pointer; }
 .chat-actions { display: none; padding-right: 4px; }
 .chat-item:hover .chat-actions, .chat-item:focus-within .chat-actions { display: flex; }
 .chat-actions .icon-btn { width: 28px; height: 28px; }
-@media (hover: none) { .chat-actions { display: flex; } }
+.chat-more { display: none; width: 28px; height: 28px; margin-right: 2px; flex: none; }
+.chat-more svg { width: 16px; height: 16px; transition: transform .15s; }
+@media (hover: none) {
+    .chat-item { flex-wrap: wrap; }
+    .chat-more { display: inline-grid; }
+    .chat-actions { display: none; flex: 1 0 100%; justify-content: space-around; padding: 0 4px 6px; }
+    .chat-item.open .chat-actions { display: flex; }
+    .chat-item.open .chat-more svg { transform: rotate(180deg); }
+}
 .side-foot { display: grid; gap: 2px; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
 .foot-btn { text-align: left; border: 0; border-radius: var(--r-md); background: none; padding: 8px 10px; font-size: 14px; color: var(--muted); }
 .foot-btn:hover { background: var(--raised); color: var(--ink); }
@@ -822,7 +830,7 @@ function scrollBottom(force) { if (force || (prefs.autoscroll && stick)) { scrol
 scrollEl.addEventListener('scroll', () => { stick = nearBottom(); jumpBtn.hidden = stick; });
 jumpBtn.onclick = () => { stick = true; scrollBottom(true); };
 
-let showArchived = false, stopDictation = () => {};
+let showArchived = false, stopDictation = () => {}, rowOpen = null;
 function renderList() {
     const q = $('#search').value.trim().toLowerCase();
     listEl.replaceChildren();
@@ -872,7 +880,11 @@ function renderList() {
         fo.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
         fo.onclick = () => { const t = prompt('Folder name (leave empty to remove from folder)', c.folder || ''); if (t === null) return; c.folder = t.trim().slice(0, 24) || undefined; saveChats(); renderList(); };
         acts.append(fo, st, ar, ren, del);
-        row.append(open, acts);
+        const more = el('button', 'icon-btn chat-more'); more.type = 'button'; more.innerHTML = icon('down');
+        more.title = 'Chat actions'; more.setAttribute('aria-label', 'Chat actions'); more.setAttribute('aria-expanded', String(c.id === rowOpen));
+        if (c.id === rowOpen) row.classList.add('open');
+        more.onclick = e => { e.stopPropagation(); rowOpen = rowOpen === c.id ? null : c.id; listEl.querySelectorAll('.chat-item').forEach(r => { const on = r.dataset.id === rowOpen; r.classList.toggle('open', on); const b = r.querySelector('.chat-more'); if (b) b.setAttribute('aria-expanded', String(on)); }); };
+        row.append(open, more, acts);
         listEl.append(row);
     });
 }
