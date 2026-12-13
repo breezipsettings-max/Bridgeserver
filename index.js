@@ -279,6 +279,7 @@ function parseChat(body) {
     return {
         messages: kept,
         custom: String(body.system || '').slice(0, 8000).trim(),
+        side: body.side === true,
         provider: body.provider === 'cloudflare' ? 'cloudflare' : (FREE[body.provider] ? body.provider : 'KILO'),
         model: /^[\w.:@\/+-]{1,200}$/.test(String(body.model || '')) ? String(body.model) : ''
     };
@@ -289,7 +290,6 @@ const FREE_FIRST_TOKEN_MS = Number(process.env.FREE_FIRST_TOKEN_MS) || 15000;
 const FREE_DEFS = [
     { id: 'groq', label: 'Groq (Llama)', url: 'https://api.groq.com/openai/v1', key: 'GROQ_API_KEY', model: 'GROQ_MODEL', dflt: 'llama-3.3-70b-versatile' },
     { id: 'gemini', label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/', key: 'GEMINI_API_KEY', model: 'GEMINI_MODEL', dflt: 'gemini-3.5-flash', vision: true },
-    { id: 'bazaarlink', label: 'BazaarLink (free models)', url: 'https://api.bazaarlink.ai/v1', key: 'BAZAARLINK_API_KEY', model: 'BAZAARLINK_MODEL', dflt: 'deepseek/deepseek-flash-free' },
     { id: 'cerebras', label: 'Cerebras', url: 'https://api.cerebras.ai/v1', key: 'CEREBRAS_API_KEY', model: 'CEREBRAS_MODEL', dflt: '' },
     { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', key: 'NVIDIA_API_KEY', model: 'NVIDIA_MODEL', dflt: '' },
     { id: 'mistral', label: 'Mistral', url: 'https://api.mistral.ai/v1', key: 'MISTRAL_API_KEY', model: 'MISTRAL_MODEL', dflt: 'mistral-small-latest' }
@@ -312,6 +312,31 @@ for (const d of FREE_DEFS) {
     const apiKey = process.env[d.key], model = process.env[d.model] || d.dflt;
     if (apiKey && model) FREE[d.id] = { ...d, modelName: model, client: new OpenAI({ apiKey, baseURL: d.url, maxRetries: 0 }) };
 }
+// A free provider that says "too many requests" (429, often with an EMPTY body: that is how a used-up free quota looks) rests for a while, so the next replies
+// skip it at once instead of failing the same way every time. The wait grows if it keeps failing and is cleared by the first good reply.
+const freeRest = {};   // provider id -> { until, n }
+const resting = id => (freeRest[id] ? freeRest[id].until : 0) > Date.now();
+const hdr = (e, name) => { try { const h = e && e.headers; if (!h) return ''; return String(typeof h.get === 'function' ? (h.get(name) || '') : (h[name] || '')); } catch (x) { return ''; } };
+function freeFailure(p, e) {   // turns a provider error into a plain sentence (this is what the page shows in its notice)
+    const st = Number(e && e.status) || 0, prev = freeRest[p.id] || { n: 0 };
+    const raw = String((e && e.message) || e || '').replace(/^\d{3}\s+/, '');
+    if (st === 429 || st === 402) {
+        const ra = Number(hdr(e, 'retry-after')), n = Math.min(prev.n + 1, 5);
+        const secs = ra > 0 ? Math.min(Math.max(Math.round(ra), 30), 3600) : Math.min(90 * 2 ** (n - 1), 1800);
+        freeRest[p.id] = { until: Date.now() + secs * 1000, n };
+        const why = /no body|status code/i.test(raw) ? '' : ': ' + raw.slice(0, 70);
+        return new Error(`its free quota or rate limit is used up for now${why}. It rests ${secs >= 120 ? Math.round(secs / 60) + ' min' : secs + ' s'}`);
+    }
+    if (st === 503 || (st >= 500 && /overload|high demand|unavailable|busy/i.test(raw))) {   // 'many people are using it': busy for a moment, not out of quota
+        const n = Math.min(prev.n + 1, 4), secs = 20 * n;
+        freeRest[p.id] = { until: Date.now() + secs * 1000, n };
+        return new Error(`the model is busy right now (many people are using it). It rests ${secs} s`);
+    }
+    if (st === 401 || st === 403) return new Error('the API key was refused. Check the key on Render');
+    if (st === 404) return new Error('that model was not found. Check the model name');
+    if (st >= 500) return new Error('the provider has a problem right now');
+    return e;
+}
 const labelOf = n => n === 'kilo' ? 'Kilo Auto' : n === 'cloudflare' ? 'Cloudflare' : (FREE[n]?.label || n);
 async function streamFree(p, messages, system, signal, onDelta, onThought) {
     const vision = !!p.vision && messages.some(m => m.images?.length);
@@ -329,9 +354,11 @@ async function streamFree(p, messages, system, signal, onDelta, onThought) {
             if (thought) { gotData(); onThought(thought); }
             if (d.content) { gotData(); onDelta(d.content); }
         }
+        delete freeRest[p.id];   // it answered: no more resting
     } catch (e) {
         if (!signal.aborted && ctl.signal.aborted) throw new Error(`no answer within ${FREE_FIRST_TOKEN_MS / 1000}s`);
-        throw e;
+        if (signal.aborted) throw e;
+        throw freeFailure(p, e);
     } finally {
         gotData();
         signal.removeEventListener('abort', onAbort);
@@ -420,7 +447,7 @@ app.get('/api/config', (req, res) => {
         version: siteVersion,
         KILO: !!KILO,
         cloudflare: cf,
-        free: Object.values(FREE).map(f => ({ id: f.id, label: f.label, vision: !!f.vision })),
+        free: Object.values(FREE).map(f => ({ id: f.id, label: f.label, vision: !!f.vision, model: String(f.modelName || '').slice(0, 80) })),
         vision: !!(KILO && KILO_VISION_MODEL) || cf
     });
 });
@@ -508,20 +535,24 @@ app.post('/api/chat', async (req, res) => {
     try { parsed = parseChat(req.body); }
     catch (e) { return res.status(400).json({ error: e.message }); }
 
-    const { messages, custom, provider, model: modelPick } = parsed;
+    const { messages, custom, provider, model: modelPick, side } = parsed;
     const needsVision = !!messages.at(-1).images?.length;
 
     const candidates = [];
-    const freeOK = id => FREE[id] && (!needsVision || FREE[id].vision);
+    const freeOK = id => FREE[id] && !resting(id) && (!needsVision || FREE[id].vision);
     if (provider === 'cloudflare' && getAccounts().length) candidates.push('cloudflare'); // Cloudflare picked on purpose: it goes first
     if (freeOK(provider)) candidates.push(provider); // the one the visitor picked goes first
     if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL)) candidates.push('kilo');
     for (const id of Object.keys(FREE)) if (!candidates.includes(id) && freeOK(id)) candidates.push(id); // spare free quotas, tried when one runs out
     if (getAccounts().length && !candidates.includes('cloudflare')) candidates.push('cloudflare');
+    if (!candidates.length) for (const id of Object.keys(FREE)) if (!needsVision || FREE[id].vision) candidates.push(id); // everything is resting: try them anyway
+    // Small side jobs (chat titles, follow-up ideas) must not spend the quota of the provider the visitor picked: free quotas are per PROJECT and shared by every visitor,
+    // and each message already costs one request. They go to the spare providers first, then Cloudflare, then Kilo, and the picked provider only as a last resort.
+    if (side && candidates.length > 1) { const rank = n => n === provider ? 3 : n === 'kilo' ? 2 : n === 'cloudflare' ? 1 : 0; candidates.sort((a, b) => rank(a) - rank(b)); }
     if (!candidates.length) {
         return res.status(503).json({
             error: needsVision
-                ? 'The server has no vision model configured. Pick a Puter model that supports images in Settings.'
+                ? 'The server has no vision model configured. Google Gemini can read images: add GEMINI_API_KEY on the server.'
                 : 'No AI provider is configured on the server.'
         });
     }
@@ -560,7 +591,7 @@ app.post('/api/chat', async (req, res) => {
                 lastErr = e;
                 if (ac.signal.aborted || emitted) break;
                 console.warn(`[${name}] failed: ${e.message}`);
-                if (i < candidates.length - 1) send({ notice: `${labelOf(name)} didn't answer (${String(e.message).slice(0, 100)}), so this reply came from ${candidates[i + 1] === 'cloudflare' ? 'Cloudflare' : 'Kilo Auto'} instead.` });
+                if (i < candidates.length - 1 && !side) send({ notice: `${labelOf(name)} didn't answer (${String(e.message).slice(0, 100)}), so this reply came from ${labelOf(candidates[i + 1])} instead.` });
             }
         }
         if (lastErr && !ac.signal.aborted) throw lastErr;
@@ -631,12 +662,13 @@ app.post('/v1/chat/completions', v1Guard, async (req, res) => {
     const needsVision = !!messages.at(-1).images?.length;
 
     const candidates = [];
-    const freeOK = id => FREE[id] && (!needsVision || FREE[id].vision);
+    const freeOK = id => FREE[id] && !resting(id) && (!needsVision || FREE[id].vision);
     if (provider === 'cloudflare' && getAccounts().length) candidates.push('cloudflare');
     if (freeOK(provider)) candidates.push(provider);
     if (provider !== 'cloudflare' && KILO && (!needsVision || KILO_VISION_MODEL) && !candidates.includes('kilo')) candidates.push('kilo');
     for (const id of Object.keys(FREE)) if (!candidates.includes(id) && freeOK(id)) candidates.push(id);
     if (getAccounts().length && !candidates.includes('cloudflare')) candidates.push('cloudflare');
+    if (!candidates.length) for (const id of Object.keys(FREE)) if (!needsVision || FREE[id].vision) candidates.push(id);
     if (!candidates.length) return v1Err(res, 503, needsVision ? 'No server provider can read images right now.' : 'No AI provider is configured on the server.', 'server_error');
 
     const ac = new AbortController();
@@ -721,8 +753,9 @@ async function discordAnswer(history, signal) {
     const { messages } = parseChat({ messages: history, system, provider: 'auto' });
     const candidates = [];
     if (KILO) candidates.push('kilo');
-    for (const id of Object.keys(FREE)) candidates.push(id);
+    for (const id of Object.keys(FREE)) if (!resting(id)) candidates.push(id);
     if (getAccounts().length) candidates.push('cloudflare');
+    if (!candidates.length) for (const id of Object.keys(FREE)) candidates.push(id);
     if (!candidates.length) throw new UserError('No AI provider is configured on the server.');
     let lastErr = null;
     for (const name of candidates) {
@@ -1023,6 +1056,7 @@ app.post('/api/admin/timeout', requireAdmin, (req, res) => {
 
 app.post('/api/admin/reset-cooldowns', requireAdmin, (req, res) => {
     for (const k of Object.keys(cooldowns)) delete cooldowns[k];
+    for (const k of Object.keys(freeRest)) delete freeRest[k];
     res.json({ message: 'Provider cooldowns cleared.', ...adminSnapshot() });
 });
 
