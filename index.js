@@ -1036,13 +1036,14 @@ function sbPrepare(req, res) {
 }
 // Sends one program to the sandbox and waits for the answer. The sandbox may be asleep (about a minute to wake), so it tries a few times;
 // only the code and the shared password are sent. Returns { status, body }, or null when the caller stopped waiting (isGone() / outer abort).
+const SB_REQ_MS = 16 * 60000;   // one run may take up to 10-15 minutes inside the sandbox (it streams spaces while it works, so the connection stays alive)
 async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, outer, ws) {
     let last = 'The sandbox did not answer.';
     for (let i = 0; i < 6; i++) {
         if (isGone()) return null;
         if (deadline && Date.now() > deadline) break;
         if (setNote) setNote('');
-        const at = new AbortController(), tm = setTimeout(() => at.abort(), 75000), onAbort = () => at.abort();
+        const at = new AbortController(), tm = setTimeout(() => at.abort(), SB_REQ_MS), onAbort = () => at.abort();
         if (outer) outer.addEventListener('abort', onAbort, { once: true });
         let wait = 8000;
         try {
@@ -1083,7 +1084,7 @@ app.post('/api/sandbox/run', async (req, res) => {   // the simple way (the Run 
 // when the page is reloaded or closed, and the page can pick the result up later. Jobs live in memory only (a restart of this service
 // loses them) and the result is kept for 30 minutes. One program at a time reaches the sandbox; the others wait in line.
 const sbJobs = new Map();
-const SB_JOB_TTL = 30 * 60000, SB_JOB_MAX_MS = 4 * 60000;
+const SB_JOB_TTL = 30 * 60000, SB_JOB_MAX_MS = 15 * 60000;
 let sbChain = Promise.resolve();
 const sbActive = j => j.state === 'queued' || j.state === 'running';
 function sbView(j) {
@@ -1123,7 +1124,7 @@ app.get('/api/sandbox/job/:id', (req, res) => {
 });
 app.post('/api/sandbox/job/:id/cancel', (req, res) => {
     const j = sbJobs.get(String(req.params.id || ''));
-    if (j && sbActive(j)) { j.state = 'cancelled'; j.finished = Date.now(); j.ac.abort(); }   // a program already inside the sandbox still ends by itself (30 seconds at most)
+    if (j && sbActive(j)) { j.state = 'cancelled'; j.finished = Date.now(); j.ac.abort(); }   // the sandbox stops a program when this service hangs up on it
     res.json({ ok: true });
 });
 setInterval(() => {
