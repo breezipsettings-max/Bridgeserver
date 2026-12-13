@@ -5625,7 +5625,7 @@ extraSystem = function () {
             const at = p.get('access_token');
             const user = await raw('/auth/v1/user', {}, at);
             keep({ access_token: at, refresh_token: p.get('refresh_token'), expires_in: +p.get('expires_in') || 3600, user });
-            toast(tt('Signed in as') + ' ' + user.email, 4000); paint();
+            toast(tt('Signed in as') + ' ' + user.email, 4000); paint(); scheduleSync();
         } catch (e) { toast(tt('Sign-in failed') + ': ' + e.message, 7000); }
     }
 
@@ -5644,7 +5644,8 @@ extraSystem = function () {
                 const d = slim(c); if (JSON.stringify(d).length > 900000) { skipped++; return; }
                 rows.push({ kind: 'chat', id: c.id, data: d, updated_at: new Date(c.updated || Date.now()).toISOString() });
             });
-            rows.push({ kind: 'prefs', id: 'main', data: cloudPrefs(), updated_at: new Date().toISOString() });
+            const nChats = rows.length;
+            if (all || rows.length || !prefs.cloudAt) rows.push({ kind: 'prefs', id: 'main', data: cloudPrefs(), updated_at: new Date().toISOString() });   // settings only go up with a manual backup or when chats go up too
             for (let i = 0; i < rows.length;) {   // send in small batches so one request never gets huge
                 let n = 0, size = 0; while (i + n < rows.length && n < 20 && size < 1500000) { size += JSON.stringify(rows[i + n].data).length; n++; }
                 await api('/rest/v1/user_data?on_conflict=user_id,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + n)) });
@@ -5652,8 +5653,8 @@ extraSystem = function () {
                 i += n;
             }
             lsSet(SYN_KEY, done); prefs.cloudAt = Date.now(); savePrefs();
-            if (!quiet) toast(tt('Backed up') + ' ' + (rows.length - 1) + ' ' + tt('chats to your account.') + (skipped ? ' ' + skipped + ' ' + tt('were too large and were skipped.') : ''), 4000);
-            return rows.length - 1;
+            if (!quiet) toast(tt('Backed up') + ' ' + nChats + ' ' + tt('chats to your account.') + (skipped ? ' ' + skipped + ' ' + tt('were too large and were skipped.') : ''), 4000);
+            return nChats;
         } catch (e) { if (!quiet) toast(tt('Backup failed') + ': ' + e.message, 6000); return -1; }
         finally { working = false; paint(); }
     }
@@ -5696,13 +5697,13 @@ extraSystem = function () {
     }
     async function useCode(code) {
         code = (code || '').replace(/\s+/g, ''); if (!/^\d{6,10}$/.test(code)) { toast(tt('Type the code from the email.')); return; }
-        try { const j = await raw('/auth/v1/verify', { method: 'POST', body: JSON.stringify({ type: 'email', email: sentTo, token: code }) }); keep(j); toast(tt('Signed in as') + ' ' + j.user.email, 4000); sentTo = ''; paint(); }
+        try { const j = await raw('/auth/v1/verify', { method: 'POST', body: JSON.stringify({ type: 'email', email: sentTo, token: code }) }); keep(j); toast(tt('Signed in as') + ' ' + j.user.email, 4000); sentTo = ''; paint(); scheduleSync(); }
         catch (e) { toast(tt('Sign-in failed') + ': ' + e.message, 6000); }
     }
 
     // ---- settings rows (Settings > Privacy, under Restore from backup)
     const st = document.createElement('style');
-    st.textContent = '.acct-in{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.acct-in input{min-width:0;width:200px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);color:var(--ink);font:inherit}';
+    st.textContent = '.acct-in{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.acct-in input{min-width:0;width:200px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);color:var(--ink);font:inherit}.acct-in input.switch{width:44px;min-width:44px;height:26px;padding:0;border:0;border-radius:999px;background:var(--line)}.acct-in input.switch:checked{background:var(--accent)}.acct-in .btn{white-space:nowrap}';
     document.head.appendChild(st);
     const rr = $('#btn-restore').closest('.row');
     rr.insertAdjacentHTML('afterend',
@@ -5741,9 +5742,92 @@ extraSystem = function () {
     const _sc52 = saveChats; let autoT = 0;
     saveChats = function () {
         const r = _sc52.apply(this, arguments);
-        if (prefs.cloudAuto && signedIn()) { clearTimeout(autoT); autoT = setTimeout(function tick() { if (busy || working) { autoT = setTimeout(tick, 15000); return; } backup(false, true); }, 30000); }
+        if ((prefs.cloudAuto || syncOn()) && signedIn()) { clearTimeout(autoT); autoT = setTimeout(function tick() { if (busy || working || syncing) { autoT = setTimeout(tick, 15000); return; } if (syncOn()) syncNow(true); else backup(false, true); }, syncOn() ? 8000 : 30000); }
         return r;
     };
+    // ---- Round 69: TWO-WAY SYNC between the devices of ONE account. Every ~30 s (and when you come back to the tab) the page asks the cloud which chats exist, takes the ones that are
+    // newer there, sends the ones that are newer here, and applies deletions. The newest copy of a chat wins (by the chat's own "updated" time). A deleted chat leaves a small marker row
+    // (data.deleted = true) so the other devices remove it instead of sending it back. Settings are NOT synced automatically (use Restore). Locked, incognito and Python (tool) messages stay local.
+    const DEL_KEY = 'cse.sb.dels';
+    const syncOn = () => prefs.cloudSync === undefined ? !!prefs.cloudAuto : !!prefs.cloudSync;
+    const markDel = id => { const d = lsGet(DEL_KEY, {}); d[id] = Date.now(); lsSet(DEL_KEY, d); };
+    let syncing = false, syncT = 0;
+    const scheduleSync = () => { clearTimeout(syncT); syncT = setTimeout(() => syncNow(true), 2500); };
+    const _dc69 = deleteChat;
+    deleteChat = function (id) {   // a chat deleted by the person (not one dropped for lack of storage) leaves a marker
+        const had = chats.some(x => x.id === id), r = _dc69.apply(this, arguments);
+        if (had && !chats.some(x => x.id === id)) { markDel(id); if (signedIn() && syncOn()) scheduleSync(); }
+        return r;
+    };
+    const bclr = $('#btn-clear');
+    if (bclr) bclr.addEventListener('click', () => setTimeout(() => { if (!chats.length) { Object.keys(synced()).forEach(markDel); if (signedIn() && syncOn()) scheduleSync(); } }, 0));
+    const withLocalFiles = (c2, c1) => {   // the cloud copy has no picture data: keep what this device already has for the same message
+        if (!c1) return c2;
+        const old = new Map((c1.messages || []).filter(m => m.attachments && m.attachments.length).map(m => [m.id, m.attachments]));
+        (c2.messages || []).forEach(m => { if (m.attachments && old.has(m.id)) m.attachments = old.get(m.id); });
+        return c2;
+    };
+    async function syncNow(quiet) {
+        if (syncing || working || !signedIn() || !syncOn() || !prefs.persist) return;
+        syncing = true; paint();
+        let changed = false, activeGone = false, activeNew = false;
+        try {
+            // 1. deletions made on this device go up as markers
+            const mine = lsGet(DEL_KEY, {}), mids = Object.keys(mine);
+            if (mids.length) {
+                await api('/rest/v1/user_data?on_conflict=user_id,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+                    body: JSON.stringify(mids.map(id => ({ kind: 'chat', id, data: { id, deleted: true, updated: mine[id] }, updated_at: new Date(mine[id]).toISOString() }))) });
+                const syn = synced(), left = lsGet(DEL_KEY, {}); mids.forEach(id => { delete syn[id]; delete left[id]; }); lsSet(SYN_KEY, syn); lsSet(DEL_KEY, left);
+            }
+            // 2. which chats the cloud has (a light list, no chat text)
+            const idx = await api('/rest/v1/user_data?select=id,updated_at,gone:data-%3E%3Edeleted&kind=eq.chat&limit=2000');
+            const here = new Map(chats.map(c => [c.id, c])), pend = lsGet(DEL_KEY, {}), want = [], drop = [];
+            (idx || []).forEach(r => {
+                const t = Date.parse(r.updated_at) || 0, c = here.get(r.id), isActive = r.id === activeId;
+                if (r.gone === 'true' || r.gone === true) { if (c && !c.locked && (c.updated || 0) <= t && !(busy && isActive)) drop.push(r.id); return; }
+                if (pend[r.id]) return;
+                if (c && (c.locked || c.incognito)) return;
+                if ((!c || t > (c.updated || 0)) && !(busy && isActive)) want.push(r.id);
+            });
+            // 3. take the newer ones
+            const syn = synced();
+            for (let i = 0; i < want.length; i += 8) {
+                const part = want.slice(i, i + 8);
+                const rows = await api('/rest/v1/user_data?select=id,data&kind=eq.chat&id=in.(' + part.map(encodeURIComponent).join(',') + ')');
+                (rows || []).forEach(r => {
+                    const d = r.data; if (!d || d.deleted || !Array.isArray(d.messages) || !d.id) return;
+                    const k = chats.findIndex(c => c.id === d.id);
+                    if (k >= 0 && chats[k].updated >= (d.updated || 0)) return;   // changed here meanwhile: ours is newer
+                    if (!d.updated) d.updated = Date.parse(r.updated_at) || Date.now();
+                    if (k >= 0) { chats[k] = withLocalFiles(d, chats[k]); } else chats.push(d);
+                    syn[d.id] = d.updated; changed = true; if (d.id === activeId) activeNew = true;
+                });
+            }
+            lsSet(SYN_KEY, syn);
+            // 4. take the deletions
+            drop.forEach(id => { const k = chats.findIndex(c => c.id === id); if (k >= 0) { chats.splice(k, 1); changed = true; if (id === activeId) { activeId = null; activeGone = true; } } const sy = synced(); delete sy[id]; lsSet(SYN_KEY, sy); });
+            if (changed) { saveChats(); renderList(); if (activeGone || (activeNew && !busy)) renderThread(); }
+            // 5. send what is newer here
+            syncing = false; await backup(false, true); syncing = true;
+            prefs.syncAt = Date.now(); savePrefs();
+            if (changed && !quiet) toast(tt('Synced with your account.'), 3000);
+        } catch (e) { if (!quiet) toast(tt('Sync failed') + ': ' + e.message, 6000); }
+        finally { syncing = false; paint(); }
+    }
+    $('#cloud-row').insertAdjacentHTML('afterend', '<div class="row" id="sync-row"><div><span class="lbl">Sync my devices</span><small id="sync-sub">Keeps the chats of this account the same on every device you sign in on: new and changed chats arrive within about a minute, and a chat you delete is deleted everywhere. The newest copy of a chat wins. Settings are not synced (use Restore). Locked chats, incognito chats and Python results stay on the device.</small></div><span class="acct-in"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="switch" id="sync-on"> <span>On</span></label><button class="btn" id="sync-now" type="button">Sync now</button></span></div>');
+    $('#sync-on').onchange = e => { prefs.cloudSync = e.target.checked; savePrefs(); paint(); if (e.target.checked) syncNow(false); };
+    $('#sync-now').onclick = () => syncNow(false);
+    const _paint69 = paint;
+    paint = function () {
+        _paint69.apply(this, arguments);
+        const r = $('#sync-row'); if (!r) return;
+        r.hidden = !signedIn(); $('#sync-on').checked = syncOn(); $('#sync-now').disabled = syncing || working;
+        $('#sync-sub').textContent = tt('Keeps the chats of this account the same on every device you sign in on: new and changed chats arrive within about a minute, and a chat you delete is deleted everywhere. The newest copy of a chat wins. Settings are not synced (use Restore). Locked chats, incognito chats and Python results stay on the device.') + (prefs.syncAt && syncOn() ? ' ' + tt('Last sync') + ': ' + fmtAt(prefs.syncAt) + '.' : '');
+    };
+    setInterval(() => { if (!document.hidden && !busy && signedIn() && syncOn()) syncNow(true); }, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && signedIn() && syncOn()) scheduleSync(); });
+    window.addEventListener('online', () => { if (signedIn() && syncOn()) scheduleSync(); });
+    if (signedIn() && syncOn()) scheduleSync();
     paint(); fromHash();
     window.addEventListener('hashchange', fromHash);
 }
