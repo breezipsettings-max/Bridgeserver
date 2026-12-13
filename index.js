@@ -922,7 +922,7 @@ async function getSandboxInfo() {
         const r = await fetch(SANDBOX_URL + '/info', { headers: { 'X-Sandbox-Key': SANDBOX_KEY }, signal: AbortSignal.timeout(8000) });
         if ((r.headers.get('content-type') || '').includes('application/json')) {
             const j = await r.json();
-            if (j && j.ok) { sandboxInfo = { python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 90).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), limits: { seconds: Number(j.limits && j.limits.seconds) || 0, workspaceMinutes: Number(j.limits && j.limits.workspaceMinutes) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
+            if (j && j.ok) { sandboxInfo = { python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 90).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), more: (Array.isArray(j.more) ? j.more : []).slice(0, 80).map(x => String(x).slice(0, 30)), limits: { seconds: Number(j.limits && j.limits.seconds) || 0, workspaceMinutes: Number(j.limits && j.limits.workspaceMinutes) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
         }
     } catch (e) { /* asleep or an older sandbox: the page falls back to its built-in text */ }
     return sandboxInfo;
