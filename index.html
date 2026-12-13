@@ -4341,6 +4341,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-d', d: '13 Dec 2026', t: 'Python sandbox upgrade', items: ['Python: files a chat makes (or you attach) are kept for about an hour, so the next program in the same chat can open them again instead of starting from nothing.', 'Python: each result card has Show code, Re-run and (when there are several files) Download all as a ZIP.', 'Python: when the sandbox is full, you see your place in line (for example #2 of 5); up to 10 programs can wait, and each person can start 20 runs in 10 minutes.', 'Python: many more libraries (statistics, image processing, PDF reading, fuzzy matching and more).', 'Python: stronger safety checks, and normal code with simple getattr or operator methods is no longer blocked by mistake.']},
         { v: '2026-12-13-c', d: '13 Dec 2026', t: 'Groq model rotation', items: ['Groq: when one model hits its free limit, the next Groq model answers instead (gpt-oss-120b, gpt-oss-20b, Qwen), before the site moves to another provider.', 'Free limits are counted per model, so this gives more free replies from one account.'] },
         { v: '2026-12-13-b', d: '13 Dec 2026', t: 'Gemini limits, model name shown', items: ['Model name: the model chip and each reply now show which model answered, for example Google Gemini · gemini-3.6-flash.', 'Quota: chat titles and follow-up ideas no longer use the quota of the provider you picked, so more of it goes to real replies.', 'Busy: when a provider says it is busy (many people using it), the notice says so and it rests for a short time.'] },
         { v: '2026-12-13-a', d: '13 Dec 2026', t: 'Puter and BazaarLink removed', items: ['Puter: removed (no more "Low Balance" pop-ups). Anyone who had it selected is moved to Kilo Auto.', 'BazaarLink: removed.', 'Quota errors: a provider that says too many requests (for example Gemini with a 429) now rests for a few minutes and is skipped, instead of failing on every reply.', 'Notices now say plainly what happened, for example "its free quota or rate limit is used up for now".'] },
@@ -4846,16 +4847,17 @@ let noteOutputs = function (c, files) {                     // remember the name
     /* ---- Round 55: runs happen as BACKGROUND JOBS on the server. The page starts one, then asks how it is going; the job keeps running when the page is reloaded or closed, and the result is picked up again later. ---- */
     window.addEventListener('pagehide', () => { unloading = true; }, { capture: true });   // (unloading itself is declared next to the beforeunload handler near the top: a reload aborts the request but must NOT cancel the job)
     window.addEventListener('pageshow', () => { unloading = false; });
-    const noteText = v => !v ? '' : v.state === 'queued' ? (v.ahead ? tf('Waiting in line ({0} ahead)', v.ahead) : tt('Waiting for the sandbox…')) : (v.note ? tt(v.note) : '');
+    const noteText = v => !v ? '' : v.state === 'queued' ? (v.ahead ? (v.waiting > 1 ? tf('Waiting in line: #{0} of {1}', v.position || v.ahead, v.waiting) : tf('Waiting in line ({0} ahead)', v.ahead)) : tt('Waiting for the sandbox…')) : (v.note ? tt(v.note) : '');
+    const wsId = () => { const c = activeChat(); return c && c.id ? String(c.id).slice(0, 80) : ''; };   // the chat id: files this chat made are kept for about an hour and come back in in/
     // Runs one program as a background job and waits for the answer: resolves { r, j } like the old single request did. resumeId picks up a job that was started before a reload.
     async function sbRun(code, stdin, inputs, signal, onNote, resumeId, onId) {
         const sleep = ms => new Promise((res, rej) => { const t = setTimeout(res, ms); if (signal) { if (signal.aborted) { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); } else signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); }, { once: true }); } });
         let id = resumeId;
         try {
             if (!id) {
-                const r = await fetch('/api/sandbox/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs }), signal });
+                const r = await fetch('/api/sandbox/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs, ws: wsId() }), signal });
                 if (r.status === 404 || r.status === 405) {   // an older server without background runs: the old single request
-                    const r2 = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs }), signal });
+                    const r2 = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs, ws: wsId() }), signal });
                     return { r: r2, j: await r2.json().catch(() => ({})) };
                 }
                 const j = await r.json().catch(() => ({}));
@@ -4905,12 +4907,40 @@ let noteOutputs = function (c, files) {                     // remember the name
         d.open = running || (m.toolOut || '').length < 600;
         d.append(el('summary', null, '🐍 ' + (running ? tt('Python is running…') : tt(m.toolBad ? 'Python ran with an error' : 'Python ran automatically')) + (m.toolMs ? ' · ' + (m.toolMs / 1000).toFixed(1) + ' s' : '')));
         if (m.toolOut) d.append(el('pre', null, m.toolOut));
+        if (m.toolCode) { const cd = el('details', 'tool-code'); cd.append(el('summary', null, tt('Show code')), el('pre', null, m.toolCode)); d.append(cd); }
         const fl = toolFiles.get(m.id);
         if (fl && fl.length) { const row = el('div', 'run-files'); fl.forEach(f => { try { row.append(fileNode(f)); } catch (e) {} }); d.append(row); }
         else if (m.toolFiles && m.toolFiles.length) d.append(el('div', 'tool-note', tt('Files made') + ': ' + m.toolFiles.join(', ') + ' (' + tt('the download is gone after a reload; ask the AI to make it again') + ')'));
+        if (!running) {
+            const bar = el('div', 'tool-bar');
+            if (m.toolCode && SB.on && !prefs.kids) { const b = el('button', 'tool-btn', tt('Re-run')); b.type = 'button'; b.onclick = () => rerunCard(m, b); bar.append(b); }
+            if (fl && fl.length > 1) { const b = el('button', 'tool-btn', tt('Download all (.zip)')); b.type = 'button'; b.onclick = () => zipAll(fl, b); bar.append(b); }
+            if (bar.children.length) d.append(bar);
+        }
         wrap.append(d);
         return wrap;
     };
+    const st3 = document.createElement('style');
+    st3.textContent = '.tool-code{border-top:1px solid var(--line);margin-top:4px}.tool-code>summary{cursor:pointer;padding:6px 12px;color:var(--muted);list-style:none}.tool-code>summary::before{content:"\\25B8  "}.tool-code[open]>summary::before{content:"\\25BE  "}.tool-code>pre{white-space:pre}.tool-bar{display:flex;gap:8px;flex-wrap:wrap;padding:6px 12px 10px}.tool-btn{border:1px solid var(--line);background:transparent;color:inherit;border-radius:var(--r-md);padding:4px 10px;font-size:12.5px;cursor:pointer}.tool-btn:hover{background:var(--hover,rgba(127,127,127,.12))}.tool-btn:disabled{opacity:.5;cursor:default}';
+    document.head.appendChild(st3);
+    async function rerunCard(m, btn) { // runs the same program again (no AI turn); the new card shows up at the end of the chat
+        const chat = activeChat(); if (!chat || busy || !m.toolCode) return;
+        btn.disabled = true;
+        try {
+            if (!(await autoRun(chat, m.toolCode))) return;
+            const nt = chat.messages[chat.messages.length - 1];
+            if (nt && nt.tool) { nt.text = String(nt.text || '').replace(/\n\nNow carry on\.[\s\S]*$/, ''); nt.rerun = true; saveChats(); }
+        } catch (e) { /* the card already says what went wrong */ } finally { btn.disabled = false; }
+    }
+    async function zipAll(files, btn) { // all files of one run in one ZIP (made here in the browser)
+        if (!window.JSZip) { toast(tt('ZIP support failed to load'), 4000); return; }
+        btn.disabled = true;
+        try {
+            const z = new JSZip(); files.forEach(f => z.file(f.name, f.b64, { base64: true }));
+            const blob = await z.generateAsync({ type: 'blob' }), a = el('a'); a.href = URL.createObjectURL(blob); a.download = 'python-files.zip';
+            document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        } catch (e) { toast(tt('Could not make the ZIP.'), 4000); } finally { btn.disabled = false; }
+    }
     function resultText(j) {
         const out = ['[Python result. The site ran your program just now; everything below is the REAL output.]',
             'exit: ' + (j.timedOut ? 'stopped at the time limit' : (j.exit == null ? 0 : j.exit)) + ' (' + ((j.ms || 0) / 1000).toFixed(1) + ' s)'];
@@ -4918,6 +4948,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         if (j.stderr) out.push('errors:\n' + FENCE + '\n' + cutMid(j.stderr.replace(/\n$/, ''), 3000) + '\n' + FENCE);
         if (!j.stdout && !j.stderr) out.push('(nothing was printed)');
         if (j.files && j.files.length) out.push('files saved, the user can download them from the Outputs panel: ' + j.files.map(f => f.name + ' (' + sz(f.size) + ')').join(', '));
+        if (j.workspace && j.workspace.length) out.push('files kept for the next run of this chat (the next program finds them in the folder in/ under the same names): ' + j.workspace.map(f => f.name + ' (' + sz(f.size) + ')').join(', '));
         if (j.truncated) out.push('(the output was shortened)');
         out.push('Now carry on. Tell the user the answer in their language using only this real output. If it failed, fix the program and run it again. Do not repeat the whole program unless you are fixing it.');
         return out.join('\n\n');
@@ -4942,7 +4973,7 @@ let noteOutputs = function (c, files) {                     // remember the name
     }
     const cardNote = (tm, v) => { const n = document.querySelector('[data-id="' + tm.id + '"] summary'); if (n) n.textContent = '\u{1F40D} ' + (noteText(v) || tt('Python is running…')); };
     async function autoRun(chat, code) { // runs one program for the AI as a background job; returns false if the person stopped it
-        const tm = { id: uid(), role: 'tool', tool: true, text: '', toolOut: '', toolBad: false, toolMs: 0, ts: Date.now() };
+        const tm = { id: uid(), role: 'tool', tool: true, text: '', toolOut: '', toolBad: false, toolMs: 0, ts: Date.now(), toolCode: String(code).slice(0, 20000) };   // the program is kept so the card can show it and run it again
         chat.messages.push(tm);
         let node = buildMsg(tm, true); thread.append(node); scrollBottom(true);
         setBusy(true);
@@ -5035,15 +5066,15 @@ let noteOutputs = function (c, files) {                     // remember the name
     };
     function sandboxText() {
         const info = SB.info, libs = info && info.libs ? Object.keys(info.libs) : [];
-        const lib = libs.length ? libs.join(', ') : 'numpy, pandas, scipy, scikit-learn, sympy, networkx, matplotlib, seaborn, pillow, python-docx, openpyxl, xlsxwriter, python-pptx, reportlab, pypdf, requests, beautifulsoup4, lxml, markdown, pyyaml, tabulate, qrcode, python-dateutil, pytz';
+        const lib = libs.length ? libs.join(', ') : 'numpy, pandas, scipy, scikit-learn, statsmodels, sympy, networkx, matplotlib, seaborn, plotly, pillow, scikit-image, opencv, wordcloud, python-docx, openpyxl, xlsxwriter, python-pptx, reportlab, fpdf2, pypdf, pdfplumber, pymupdf, requests, beautifulsoup4, lxml, rapidfuzz, shapely, pyarrow, markdown, pyyaml, tabulate, qrcode, python-dateutil, pytz';
         const secs = (info && info.limits && info.limits.seconds) || 30;
         const auto = prefs.pyAuto !== false && !prefs.kids;
         return [
             'PYTHON SANDBOX: you can run Python 3' + (info && info.python ? ' (' + info.python + ')' : '') + ' on a separate sandbox server (about ' + secs + ' seconds per run, nobody can type into it).',
             auto
-                ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Do not work out calculations, counts, sorting, dates or data in your head: run Python and quote only its real output. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for plain knowledge, writing or advice that needs no computing. A run goes on in the background on the server, so it also survives a page reload. A plain ```python block is only shown with a Run button for the user.'
+                ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Do not work out calculations, counts, sorting, dates or data in your head: run Python and quote only its real output. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for plain knowledge, writing or advice that needs no computing. A run goes on in the background on the server, so it also survives a page reload. A plain ```python block is only shown with a Run button for the user. FILES KEEP: files you save in out/ in this chat (and files the user attached) are kept for about an hour, so a LATER program of this chat finds them in the folder in/ under the same names: load them instead of rebuilding, and save the new version into out/.'
                 : 'Python blocks get a Run button for the user. You cannot run code yourself: after a Python block never write that you are running it, never write what it prints and never invent output. Tell the user to press Run; the real output appears under the block, labelled Output.',
-            'PROGRAM RULES: input() has no keyboard. For a game or a program that asks questions, NEVER pretend to play it and never write made-up turns or output: either write a version that plays itself (random or scripted choices, printing every step), or tell the user to press Run and type the answers when asked (the page feeds them to input() in order). The value of the last line is printed automatically, like a notebook. Save files in the folder out/ (it exists), for example out/report.docx; they appear in the Outputs panel as downloads. Charts: plt.savefig("out/chart.png") (plt.show() is saved automatically too). Text files the user attached in this chat are in the folder in/ under the same names. INSTALLED: ' + lib + '. Not installed: tensorflow, torch, opencv. Not allowed: subprocess, socket, ctypes, eval, exec, getattr, os.system, os.environ, importing the service\'s own files, and files outside in/ and out/.',
+            'PROGRAM RULES: input() has no keyboard. For a game or a program that asks questions, NEVER pretend to play it and never write made-up turns or output: either write a version that plays itself (random or scripted choices, printing every step), or tell the user to press Run and type the answers when asked (the page feeds them to input() in order). The value of the last line is printed automatically, like a notebook. Save files in the folder out/ (it exists), for example out/report.docx; they appear in the Outputs panel as downloads. Charts: plt.savefig("out/chart.png") (plt.show() is saved automatically too). Text files the user attached in this chat are in the folder in/ under the same names. INSTALLED: ' + lib + '. Not installed: tensorflow, torch, spacy, xgboost, lightgbm, and programs such as ffmpeg, tesseract or LibreOffice. The machine has about 512 MB of memory: keep data and images small. Not allowed: subprocess, socket, ctypes, eval, exec, os.system, os.environ, getattr or setattr with a variable name (a plain getattr(obj, "name") is fine), importing the service\'s own files, and files outside in/ and out/.',
             'INTERNET from Python (public websites on ports 80 and 443 only; text only, no JavaScript, no logins): import web, then web.search("words") gives a list of {title, url, snippet}; web.research("question", pages=3) searches, opens the best pages and prints their text; web.text(url) gives the text of one page (HTML, text, JSON or PDF; print(web.text(url)) is the simplest way); web.read(url) returns a dict with title, text and links, so print only what you need, for example print(page["text"]), never the whole dict; web.json(url) reads a public JSON API; web.save(url, "name.png") downloads a file into out/. THIS IS YOUR ONLY WAY TO USE THE INTERNET: you cannot browse or search by yourself, so never say you searched, looked something up or checked online unless you ran one of these in a ```python run block and are quoting its real output. When the user asks you to search, or needs current or checkable facts (news, prices, versions, weather, who holds a job now, anything that may have changed), FIRST run web.research("short query") (or web.search, then print(web.text(url)) for the best result); for news start with web.research, not with one fixed home page; and answer only from what it printed, never from memory, and give the web addresses you used. Some sites refuse automated visitors: if a page is blocked or empty say so honestly and try another source. Never make up what a page says.'
         ].join('\n\n');
     }
