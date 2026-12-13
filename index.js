@@ -887,16 +887,24 @@ discordRegister().catch(e => console.warn('⚠️ Discord command registration f
 // owner, and the owner must allow DMs from server members). Or set DISCORD_FEEDBACK_CHANNEL_ID to post in a channel and @mention the owner.
 DISCORD.feedbackChannel = (process.env.DISCORD_FEEDBACK_CHANNEL_ID || '').trim();
 let discordDm = '';
-async function discordBot(method, apiPath, payload) {
-    const r = await fetch('https://discord.com/api/v10' + apiPath, { method, headers: { Authorization: 'Bot ' + DISCORD.token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000) });
+async function discordBot(method, apiPath, payload, file) {
+    let headers = { Authorization: 'Bot ' + DISCORD.token, 'Content-Type': 'application/json' }, body = JSON.stringify(payload);
+    if (file) { // a screenshot goes along as an attachment (multipart); the fetch call sets the content type itself
+        const form = new FormData();
+        form.append('payload_json', body);
+        form.append('files[0]', new Blob([file.buf], { type: file.type }), file.name);
+        headers = { Authorization: 'Bot ' + DISCORD.token }; body = form;
+    }
+    const r = await fetch('https://discord.com/api/v10' + apiPath, { method, headers, body, signal: AbortSignal.timeout(file ? 30000 : 15000) });
     if (!r.ok) throw new Error(`Discord answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
     return r.json();
 }
-async function notifyOwner(content) {
+async function notifyOwner(msg) {
+    const m = typeof msg === 'string' ? { content: msg } : msg, content = m.content || '';
     const inChannel = !!DISCORD.feedbackChannel;
     let ch = DISCORD.feedbackChannel;
     if (!ch) { if (!discordDm) discordDm = (await discordBot('POST', '/users/@me/channels', { recipient_id: DISCORD.owner })).id; ch = discordDm; }
-    try { await discordBot('POST', `/channels/${ch}/messages`, { content: (inChannel ? `<@${DISCORD.owner}> ` : '') + content, allowed_mentions: { parse: [], users: inChannel ? [DISCORD.owner] : [] } }); }
+    try { await discordBot('POST', `/channels/${ch}/messages`, { content: (inChannel ? `<@${DISCORD.owner}> ` : '') + content, embeds: m.embeds, allowed_mentions: { parse: [], users: inChannel ? [DISCORD.owner] : [] } }, m.file); }
     catch (e) {
         if (!inChannel) discordDm = '';
         if (/\b50007\b/.test(e.message)) console.warn('⚠️ The bot cannot send you a direct message. Add it to a server you are in (invite with scope "bot"), allow DMs from server members, or set DISCORD_FEEDBACK_CHANNEL_ID.');
@@ -905,6 +913,18 @@ async function notifyOwner(content) {
 }
 const feedbackSeen = new Map(); // text hash -> time (ignores the same text sent again within an hour)
 const FEEDBACK_KINDS = { idea: '💡 Idea', bug: '🐞 Bug report', other: '💬 Something else' };
+const FEEDBACK_COLORS = { idea: 0xf5b83d, bug: 0xe5484d, other: 0x6b7bff }; // the stripe on the Discord card
+// A screenshot arrives as a data URL from the page. Only real PNG/JPEG/WebP files up to 3.5 MB are accepted (checked by their first bytes, not by what the page claims).
+function feedbackShot(dataUrl) {
+    const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+\/=]+)$/.exec(String(dataUrl || ''));
+    if (!m || m[2].length > 4800000) return null;
+    const buf = Buffer.from(m[2], 'base64'); if (buf.length > 3.5 * 1024 * 1024 || buf.length < 12) return null;
+    const png = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    const jpg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    const webp = buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP';
+    const ext = png ? 'png' : jpg ? 'jpg' : webp ? 'webp' : '';
+    return ext ? { buf, type: ext === 'jpg' ? 'image/jpeg' : 'image/' + ext, name: 'screenshot.' + ext } : null;
+}
 // ---------- Python sandbox (a SEPARATE Render service that holds no keys; see the fva-sandbox repo) ----------
 const SANDBOX_URL = String(process.env.SANDBOX_URL || '').replace(/\/+$/, ''), SANDBOX_KEY = process.env.SANDBOX_KEY || '';
 const SANDBOX_DAILY = Number(process.env.SANDBOX_DAILY) || 600;
@@ -1069,9 +1089,18 @@ app.post('/api/feedback', async (req, res) => {
     const key = crypto.createHash('sha256').update(text.toLowerCase()).digest('hex'), now = Date.now();
     if (feedbackSeen.size > 200) for (const [k, t] of feedbackSeen) if (now - t > 3600000) feedbackSeen.delete(k);
     if (now - (feedbackSeen.get(key) || 0) < 3600000) return res.json({ ok: true });
-    const quoted = text.split('\n').map(l => '> ' + l).join('\n');
-    const msg = `**New suggestion** · ${FEEDBACK_KINDS[kind]}\n${quoted}\n${contact ? '**From:** ' + contact : '_No name or contact left._'}`.slice(0, 1900);
-    try { await notifyOwner(msg); feedbackSeen.set(key, now); res.json({ ok: true }); }
+    const file = b.shot ? feedbackShot(b.shot) : null;
+    if (b.shot && !file) return res.status(400).json({ error: 'That screenshot could not be used. Try a smaller PNG or JPG.' });
+    const fields = [{ name: 'From', value: contact || '_No name or contact left_', inline: true }, { name: 'Type', value: FEEDBACK_KINDS[kind], inline: true }];
+    if (kind === 'bug' && b.meta && typeof b.meta === 'object') {
+        const mv = (v, n) => clean(v, n).replace(/[`*_~|>]/g, '');
+        const info = [['Browser', mv(b.meta.browser, 60)], ['Screen', mv(b.meta.screen, 20)], ['Theme', mv(b.meta.theme, 12)], ['App version', mv(b.meta.version, 40)]].filter(x => x[1]);
+        if (info.length) fields.push({ name: 'Context', value: info.map(x => `**${x[0]}:** ${x[1]}`).join('\n').slice(0, 500) });
+    }
+    if (file) fields.push({ name: 'Screenshot', value: 'Attached below', inline: true });
+    const embed = { title: 'New suggestion', description: text, color: FEEDBACK_COLORS[kind], fields, timestamp: new Date().toISOString(), footer: { text: 'Cluster AI Feedback' } };
+    if (file) embed.image = { url: 'attachment://' + file.name };
+    try { await notifyOwner({ embeds: [embed], file }); feedbackSeen.set(key, now); res.json({ ok: true }); }
     catch (e) { console.error('[feedback]', e.message); res.status(502).json({ error: 'Could not send it right now. Please try again later.' }); }
 });
 
