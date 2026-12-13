@@ -588,8 +588,7 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
             <div class="row stack"><label class="lbl" for="set-memory">Saved memories</label><small>One per line. Edit or delete freely, or say “forget …” in a chat.</small><textarea id="set-memory" rows="4" maxlength="1500" placeholder="e.g. I am vegetarian"></textarea></div>
             <div class="row stack"><label class="lbl" for="set-prompts">Prompt library</label><small>Type / in the message box to pick one. One per line, written as /name = prompt text.</small><textarea id="set-prompts" rows="6" maxlength="4000"></textarea></div>
             <div class="row stack"><label class="lbl" for="set-instr">Instructions</label><small>The AI keeps these in mind in every chat.</small><textarea id="set-instr" maxlength="2000" placeholder="e.g. keep explanations brief and to the point"></textarea></div>
-            <div class="row"><div><label class="lbl" for="set-provider">Where replies come from</label><small>Server models need no account. Puter uses your own Puter account.</small></div><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option><option value="puter">Puter: pick a model</option></select></div>
-            <div class="row"><div><label class="lbl" for="set-model">Puter model</label><small>Only used when Puter is selected. Models marked “images” can read screenshots.</small></div><select id="set-model"></select></div>
+            <div class="row"><div><label class="lbl" for="set-provider">Where replies come from</label><small>Server models need no account.</small></div><select id="set-provider"><option value="kilo">Server: Kilo Auto</option><option value="cloudflare">Server: Llama (Cloudflare)</option></select></div>
         </section>
         <section class="panel" data-panel="data" hidden>
             <h3>Privacy</h3>
@@ -626,7 +625,6 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://js.puter.com/v2/"></script>
 <script>
 (() => {
 'use strict';
@@ -682,18 +680,9 @@ function toast(msg, ms = 3500) {
 }
 
 /* ---------- models ---------- */
-const PUTER_MODELS = [
-    ['gpt-5.6-luna', 'GPT-5.6 Luna', true],
-    ['claude-sonnet-5-5', 'Claude Sonnet 5.5', true],
-    ['grok-4-fast', 'xAI Grok 4 Fast', true],
-    ['gemini-2.5-flash', 'Gemini 2.5 Flash', true],
-    ['deepseek-flash', 'DeepSeek V4.1 Flash', false],
-    ['deepseek-v4-pro', 'DeepSeek V4 Pro', false],
-    ['gpt-6-luna', 'OpenAI GPT-6 Luna', true]
-];
 const APP_FACTS = [
     'About this app: it is called Cluster Sync Engine, a chat website hosted on Render with its code on GitHub (index.html is the whole front end, index.js is a Node/Express server).',
-    'Replies come from Kilo Auto (default, via the server), Cloudflare Workers AI (Llama), or Puter models running in the visitor’s browser on their own Puter account. The server tries Kilo first and falls back to Cloudflare if Kilo is slow.',
+    'Replies come from Kilo Auto (default, via the server), Cloudflare Workers AI (Llama), or other free providers the server has keys for. The server tries Kilo first and falls back to Cloudflare if Kilo is slow.',
     'The reasoning box only appears when the model itself returns reasoning; Llama has none. Users can attach images, text and code files, ZIPs and video frames.',
     'If the user asks you to create a file (code, README, notes, a document), put the whole file in ONE fenced code block and write File: name.ext on its own line directly before it; the app turns that into a downloadable file with a Download button. ',
     'If asked who you are, say you are the assistant inside Cluster Sync Engine and name the underlying model only if you actually know it.'
@@ -702,14 +691,20 @@ const BASE_SYSTEM = 'You are the assistant inside Cluster Sync Engine, a chat ap
 
 /* ---------- state & persistence ---------- */
 const PREF_KEY = 'cse.prefs.v2', CHAT_KEY = 'cse.chats.v2', ACTIVE_KEY = 'cse.active', ADMIN_TOKEN_KEY = 'cse.admin';
-const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', puterModel: 'gpt-5.6-luna', instructions: '', name: '', greet: true, font: 'sans', width: 'wide', motion: 'system', popups: 'auto', brk: 0, style: 'normal' };
+const defaults = { persist: true, autoscroll: true, usage: true, theme: 'auto', provider: 'kilo', instructions: '', name: '', greet: true, font: 'sans', width: 'wide', motion: 'system', popups: 'auto', brk: 0, style: 'normal' };
 
+function dropGone(o) { // Puter and BazaarLink were removed: a visitor who had picked them goes back to Kilo Auto
+    if (o.provider === 'puter' || o.provider === 'bazaarlink') o.provider = 'kilo';
+    if (o.models && typeof o.models === 'object') delete o.models.bazaarlink;
+    delete o.puterModel;
+    return o;
+}
 function loadPrefs() {
     try {
         const p = JSON.parse(localStorage.getItem(PREF_KEY));
-        if (p) return { ...defaults, ...p };
+        if (p) return dropGone({ ...defaults, ...p });
         const o = JSON.parse(localStorage.getItem('cluster_preferences'));
-        if (o) return { ...defaults, persist: o.persistence ?? true, autoscroll: o.autoscroll ?? true, usage: o.telemetry ?? true, provider: o.provider || defaults.provider, puterModel: o.puterModel || defaults.puterModel };
+        if (o) return { ...defaults, persist: o.persistence ?? true, autoscroll: o.autoscroll ?? true, usage: o.telemetry ?? true, provider: o.provider || defaults.provider };
     } catch (e) { /* use defaults */ }
     return { ...defaults };
 }
@@ -1177,9 +1172,9 @@ function renderStaged() {
 let config = null;
 function modelLabel() {
     if ((prefs.provider === 'kilo' || prefs.provider === 'requesty')) return 'Kilo Auto';
-    { const f = config && config.free && config.free.find(x => x.id === prefs.provider); if (f) return f.label; }
+    { const f = config && config.free && config.free.find(x => x.id === prefs.provider); if (f) return f.label + (f.model ? ' · ' + f.model.split('/').pop() : ''); }
     if (prefs.provider === 'cloudflare') return 'Llama on Cloudflare';
-    return (PUTER_MODELS.find(m => m[0] === prefs.puterModel) || [0, prefs.puterModel])[1];
+    return 'Kilo Auto';
 }
 function refreshChip() { $('#model-chip').textContent = modelLabel(); }
 
@@ -1187,12 +1182,7 @@ function refreshNotice() {
     const hasImg = staged.some(s => s.images);
     let msg = '';
     if (hasImg) {
-        if (prefs.provider === 'puter') {
-            const m = PUTER_MODELS.find(x => x[0] === prefs.puterModel);
-            if (m && !m[2]) msg = `${m[1]} can’t read images. Open Settings and pick a model marked “images”.`;
-        } else if (config && !config.vision) {
-            msg = tt('The server has no vision model set up, so it can’t read images. Open Settings and choose a Puter model marked “images”.');
-        }
+        if (config && !config.vision) msg = tt('The server has no vision model set up, so it can’t read images. Ask the site owner to add a Gemini key.');
     }
     noticeEl.textContent = msg;
     noticeEl.hidden = !msg;
@@ -1265,25 +1255,6 @@ async function serverStream(messages, signal, h) {
     }
 }
 
-async function puterStream(messages, signal, h) {
-    if (!window.puter) throw new Error(tt('Puter failed to load. Check your connection or switch to a server model in Settings.'));
-    const system = BASE_SYSTEM + (extraSystem() ? '\n\nUser’s custom instructions and style:\n' + extraSystem() : '');
-    const last = messages[messages.length - 1], history = messages.slice(0, -1);
-    const opts = { model: prefs.puterModel, stream: true };
-    let resp;
-    if (last.images?.length) {
-        const transcript = history.slice(-8).map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n');
-        resp = await puter.ai.chat(`${system}\n\n${transcript ? 'Conversation so far:\n' + transcript + '\n\n' : ''}User: ${last.content}`, last.images, opts);
-    } else {
-        resp = await puter.ai.chat([{ role: 'system', content: system }, ...history.map(m => ({ role: m.role, content: m.content })), { role: 'user', content: last.content }], opts);
-    }
-    for await (const part of resp) {
-        if (signal.aborted) break;
-        if (part?.reasoning) h.thought(part.reasoning);
-        if (part?.text) h.delta(part.text);
-    }
-}
-
 // Reply speed (round 42): characters per second used to type a reply out. 'natural' is the old pace; 'instant' shows text as it arrives.
 const typeRate = n => { const s = prefs.replySpeed || 'quick'; return s === 'instant' ? 1e9 : s === 'natural' ? Math.max(90, n * 1.5) : Math.max(260, n * 5); };
 async function generate(chat) {
@@ -1324,17 +1295,7 @@ async function generate(chat) {
     };
     try {
         const wire = buildWire(chat); // skips the empty assistant placeholder
-        if (prefs.provider === 'puter') {
-            try { await puterStream(wire, signal, h); }
-            catch (e) {
-                const msg = String(e?.error?.message || e?.message || e?.error || e || '');
-                const noCredits = /credit|insufficient|402|upgrade your plan|quota/i.test(msg);
-                if (noCredits && !m.text && !signal.aborted) {
-                    toast('Your Puter credits are used up, so this reply came from the server model instead. Your balance resets monthly.', 8000);
-                    await serverStream(wire, signal, h);
-                } else throw (e instanceof Error ? e : new Error(msg || 'Puter request failed.'));
-            }
-        } else {
+        {
             await serverStream(wire, signal, h);
             if (!m.text && !pending && m.thought && !signal.aborted) { // the model spent its whole budget on reasoning
                 toast('The model used its whole budget on reasoning. Retrying with a short-thinking hint…', 5000);
@@ -1370,7 +1331,7 @@ async function aiTitle(chat) {
     try {
         const res = await fetch('/api/chat', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45000),
-            body: JSON.stringify({ provider: prefs.provider === 'puter' ? 'kilo' : prefs.provider, messages: [{ role: 'user', content: ask }], system: '' })
+            body: JSON.stringify({ provider: prefs.provider, side: true, messages: [{ role: 'user', content: ask }], system: '' })
         });
         if (!res.ok || !res.body) return;
         const reader = res.body.getReader(), dec = new TextDecoder();
@@ -1573,8 +1534,6 @@ function renderAdmin(d) {
 /* ---------- settings ---------- */
 function openSettings() {
     $('#set-provider').value = prefs.provider;
-    $('#set-model').value = prefs.puterModel;
-    $('#set-model').disabled = prefs.provider !== 'puter';
     $('#set-instr').value = prefs.instructions;
     $('#set-theme').value = prefs.theme;
     $('#set-persist').checked = prefs.persist;
@@ -1584,14 +1543,12 @@ function openSettings() {
 }
 function readSettings() {
     prefs.provider = $('#set-provider').value;
-    prefs.puterModel = $('#set-model').value;
     prefs.instructions = $('#set-instr').value;
     prefs.theme = $('#set-theme').value;
     const wasPersist = prefs.persist;
     prefs.persist = $('#set-persist').checked;
     prefs.autoscroll = $('#set-scroll').checked;
     prefs.usage = $('#set-usage').checked;
-    $('#set-model').disabled = prefs.provider !== 'puter';
     savePrefs(); applyTheme(); refreshChip(); refreshNotice(); updateUsage();
     if (prefs.persist && !wasPersist) saveChats();
     if (!prefs.persist && wasPersist) { localStorage.removeItem(CHAT_KEY); localStorage.removeItem(ACTIVE_KEY); }
@@ -1616,7 +1573,6 @@ function exportChat() {
 /* ---------- events ---------- */
 document.querySelectorAll('[data-icon]').forEach(b => b.insertAdjacentHTML('afterbegin', icon(b.dataset.icon)));
 $('#brand-mark').innerHTML = markSVG();
-$('#set-model').append(...PUTER_MODELS.map(([v, l, img]) => { const o = el('option', null, img ? `${l} (images)` : l); o.value = v; return o; }));
 
 $('#new-chat').onclick = newChat;
 $('#search').oninput = renderList;
@@ -1756,7 +1712,7 @@ $('#profile-btn').onclick = e => { e.stopPropagation(); pmenu.hidden = !pmenu.hi
 document.addEventListener('click', e => { if (!pmenu.hidden && !pmenu.contains(e.target)) pmenu.hidden = true; });
 $('#open-settings').addEventListener('click', () => { pmenu.hidden = true; });
 $('#open-keys').onclick = () => { pmenu.hidden = true; openViewer({ name: 'Keyboard shortcuts', meta: '', content: [['Enter', 'Send message'], ['Shift+Enter', 'New line'], ['Up arrow', 'Edit your last message (empty box)'], ['Ctrl/Cmd+Enter', 'Save an edited message'], ['Ctrl/Cmd+K', 'Search chats'], ['Alt+N', 'New chat'], ['/', 'Focus the message box'], ['Esc', 'Close popups']].map(r => r[0].padEnd(17) + tt(r[1])).join('\n') }); };
-$('#open-about').onclick = () => { pmenu.hidden = true; openViewer({ name: tt('About Cluster Sync Engine'), meta: '', content: [tt('A chat site hosted on Render.'), tt('Replies come from Kilo Auto, Cloudflare Workers AI (Llama), or Puter models in your browser.'), tt('Your chats, name and settings are saved only on this device.')].join('\n') }); };
+$('#open-about').onclick = () => { pmenu.hidden = true; openViewer({ name: tt('About Cluster Sync Engine'), meta: '', content: [tt('A chat site hosted on Render.'), tt('Replies come from Kilo Auto, Cloudflare Workers AI (Llama).'), tt('Your chats, name and settings are saved only on this device.')].join('\n') }); };
 $('#open-clearname').onclick = () => { pmenu.hidden = true; prefs.name = ''; savePrefs(); refreshProfile(); if (!activeChat()?.messages.length) renderThread(); toast('Name cleared.'); };
 $('#btn-export-all').onclick = () => {
     if (!chats.length) { toast('No chats to export yet.'); return; }
@@ -1773,7 +1729,7 @@ applyLook(); refreshProfile(); renderList();
 $('#open-settings').onclick = $('#model-chip').onclick = () => openSettings();
 $('#settings-x').onclick = $('#settings-done').onclick = () => settingsDlg.close();
 settingsDlg.addEventListener('click', e => { if (e.target === settingsDlg) settingsDlg.close(); });
-['set-provider', 'set-model', 'set-theme', 'set-persist', 'set-scroll', 'set-usage'].forEach(id => $('#' + id).addEventListener('change', readSettings));
+['set-provider', 'set-theme', 'set-persist', 'set-scroll', 'set-usage'].forEach(id => $('#' + id).addEventListener('change', readSettings));
 $('#set-instr').addEventListener('input', readSettings);
 $('#btn-export').onclick = exportChat;
 $('#btn-clear').onclick = () => {
@@ -2039,7 +1995,7 @@ paintThink();
 async function askServer(prompt) {
     const res = await fetch('/api/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45000),
-        body: JSON.stringify({ provider: prefs.provider === 'puter' ? 'kilo' : prefs.provider, messages: [{ role: 'user', content: prompt }], system: '' })
+        body: JSON.stringify({ provider: prefs.provider, side: true, messages: [{ role: 'user', content: prompt }], system: '' })
     });
     if (!res.ok || !res.body) return '';
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', out = '';
@@ -2185,7 +2141,7 @@ input.addEventListener('keydown', e => {
 /* ---------- more free AI providers: list the ones the server has keys for ---------- */
 function addFreeOptions(c) {
     const sel = $('#set-provider'); if (!sel || !c.free) return;
-    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : f.id === 'bazaarlink' ? ' (small free quota)' : /^extra\d$/.test(f.id) ? ' (custom)' : ' (free daily quota)'); sel.append(o); } });
+    c.free.forEach(f => { if (![...sel.options].some(o => o.value === f.id)) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.label + (['cerebras', 'mistral', 'nvidia'].includes(f.id) ? ' (trial or limited)' : /^extra\d$/.test(f.id) ? ' (custom)' : ' (free daily quota)'); sel.append(o); } });
     sel.value = prefs.provider; refreshChip();
 }
 
@@ -2272,9 +2228,9 @@ $('#set-flash').addEventListener('change', () => { prefs.flash = $('#set-flash')
 /* ---------- Poe round: regenerate one reply with another model, and compare the drafts ---------- */
 function regenWith(provider, pm) {
     if (busy) { toast('Wait for the current reply to finish first.', 2500); return; }
-    const sp = prefs.provider, sm = prefs.puterModel;
-    prefs.provider = provider; if (pm) prefs.puterModel = pm; // temporary: not saved, restored right after
-    Promise.resolve(regenerate()).finally(() => { prefs.provider = sp; prefs.puterModel = sm; refreshChip(); });
+    const sp = prefs.provider;
+    prefs.provider = provider; // temporary: not saved, restored right after
+    Promise.resolve(regenerate()).finally(() => { prefs.provider = sp; refreshChip(); });
 }
 const _paP = paintAssistant;
 paintAssistant = function (wrap, m, streaming) {
@@ -2288,8 +2244,7 @@ paintAssistant = function (wrap, m, streaming) {
         if (document.querySelector('.mod-menu')) { closeModMenu(); return; }
         const menu = el('div', 'mod-menu'); menu.setAttribute('role', 'menu');
         const add = (label, prov, pm) => { const it = el('button', null, label); it.type = 'button'; it.setAttribute('role', 'menuitem'); it.onclick = () => { closeModMenu(); regenWith(prov, pm); }; menu.append(it); };
-        [...$('#set-provider').options].filter(o => o.value !== 'puter').forEach(o => add(o.textContent, o.value));
-        PUTER_MODELS.forEach(([v, l]) => add(l + ' (Puter)', 'puter', v));
+        [...$('#set-provider').options].forEach(o => add(o.textContent, o.value));
         menu.style.maxHeight = '55vh'; menu.style.overflowY = 'auto';
         const r = b.getBoundingClientRect();
         menu.style.left = Math.max(8, Math.min(r.left, innerWidth - 230)) + 'px'; menu.style.top = (r.bottom + 4 + scrollY) + 'px';
@@ -2318,7 +2273,7 @@ function openSettingsAt(tab, ids) {
         setTimeout(() => rows.forEach(r => r.classList.remove('hl')), 2600);
     }, 260); // waits for the tab's short loading skeleton
 }
-$('#model-chip').onclick = () => openSettingsAt('ai', prefs.provider === 'puter' ? ['set-provider', 'set-model'] : ['set-provider']);
+$('#model-chip').onclick = () => openSettingsAt('ai', ['set-provider']);
 
 /* ---------- Round 19: languages, finished-reply notifications, tab-icon blink, more readable file types ---------- */
 const LANGS = 'am|Amharic|አማርኛ;bn|Bangla|বাংলা;bho|Bhojpuri|भोजपुरी;zh-CN|Chinese (Simplified)|中文（简体）;zh-TW|Chinese (Traditional)|中文（繁體）;da|Danish|Dansk;nl|Dutch|Nederlands;en|English|English;fil|Filipino|Filipino;fi|Finnish|Suomi;fr|French|Français;de|German|Deutsch;gu|Gujarati|ગુજરાતી;ha|Hausa|Hausa;hi|Hindi|हिन्दी;id|Indonesian|Indonesia;it|Italian|Italiano;ja|Japanese|日本語;kn|Kannada|ಕನ್ನಡ;ko|Korean|한국어;ml|Malayalam|മലയാളം;mr|Marathi|मराठी;nb|Norwegian Bokmål|Norsk bokmål;pt-BR|Portuguese (Brazil)|Português (Brasil);ru|Russian|Русский;es-419|Spanish (Latin America)|Español (Latinoamérica);es|Spanish (Spain)|Español (España);sw|Swahili|Kiswahili;sv|Swedish|Svenska;ta|Tamil|தமிழ்;te|Telugu|తెలుగు;th|Thai|ไทย;tr|Turkish|Türkçe;uk|Ukrainian|Українська;vi|Vietnamese|Tiếng Việt'.split(';').map(s => { const [code, en, native] = s.split('|'); return { code, en, native }; });
@@ -2664,7 +2619,7 @@ function trLoad() {
 const trSave = l => { try { localStorage.setItem('cse.tr.' + l, JSON.stringify(trDict)); } catch (e) { /* storage full */ } };
 async function askServer(prompt, ms, extra) {
     const sig = AbortSignal.any ? AbortSignal.any([extra, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
-    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: sig, body: JSON.stringify({ provider: prefs.provider === 'puter' ? 'kilo' : prefs.provider, messages: [{ role: 'user', content: prompt }], system: '' }) });
+    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: sig, body: JSON.stringify({ provider: prefs.provider, side: true, messages: [{ role: 'user', content: prompt }], system: '' }) });
     if (!res.ok || !res.body) throw new Error('server ' + res.status);
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', out = '';
     for (;;) {
@@ -2945,11 +2900,11 @@ async function trTitles() {
 /* a more reliable translator: fast providers first, then the chosen one, with retries */
 function trOrder() {
     const ids = (typeof config !== 'undefined' && config && config.free) ? config.free.map(f => f.id) : [];
-    return [...new Set([ids.includes('groq') && 'groq', ids.includes('gemini') && 'gemini', 'cloudflare', prefs.provider === 'puter' ? 'kilo' : prefs.provider, 'kilo'].filter(Boolean))];
+    return [...new Set([ids.includes('groq') && 'groq', ids.includes('gemini') && 'gemini', 'cloudflare', prefs.provider, 'kilo'].filter(Boolean))];
 }
 askServer = async function (prompt, ms, extra, prov) {
     const sig = AbortSignal.any ? AbortSignal.any([extra, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
-    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: sig, body: JSON.stringify({ provider: prov || (prefs.provider === 'puter' ? 'kilo' : prefs.provider), messages: [{ role: 'user', content: prompt }], system: '' }) });
+    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: sig, body: JSON.stringify({ provider: prov || (prefs.provider), messages: [{ role: 'user', content: prompt }], system: '' }) });
     if (!res.ok || !res.body) throw new Error('server ' + res.status);
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', out = '';
     for (;;) {
@@ -3284,7 +3239,7 @@ $('#set-provider').closest('.row').insertAdjacentHTML('afterend',
 async function syncModelRow() {
     const row = $('#row-smodel'), sel = $('#set-smodel'), p = $('#set-provider').value;
     if (!row) return;
-    const ok = p !== 'kilo' && p !== 'puter' && p !== 'requesty';
+    const ok = p !== 'kilo' && p !== 'requesty';
     row.hidden = !ok; if (!ok) return;
     sel.disabled = true; sel.innerHTML = '<option value="">Loading models...</option>';
     let d = modelCache[p];
@@ -3312,7 +3267,7 @@ $('#set-provider').addEventListener('change', syncModelRow);
 const _osMdl = openSettings;
 openSettings = function () { _osMdl(); syncModelRow(); };
 const _mlMdl = modelLabel;
-modelLabel = function () { const b = _mlMdl(), m = modelFor(prefs.provider); return m && prefs.provider !== 'puter' ? b.replace(/ \(.*\)$/, '') + ' · ' + m.split('/').pop() : b; };
+modelLabel = function () { const b = _mlMdl(), m = modelFor(prefs.provider); return m ? b.split(' · ')[0].replace(/ \(.*\)$/, '') + ' · ' + m.split('/').pop() : b; };
 refreshChip();
 
 /* ---------- Round 29: thinking effort, import memory and chats, PIN-locked chats, monthly recap, session usage ---------- */
@@ -4386,6 +4341,8 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-b', d: '13 Dec 2026', t: 'Gemini limits, model name shown', items: ['Model name: the model chip and each reply now show which model answered, for example Google Gemini · gemini-3.6-flash.', 'Quota: chat titles and follow-up ideas no longer use the quota of the provider you picked, so more of it goes to real replies.', 'Busy: when a provider says it is busy (many people using it), the notice says so and it rests for a short time.'] },
+        { v: '2026-12-13-a', d: '13 Dec 2026', t: 'Puter and BazaarLink removed', items: ['Puter: removed (no more "Low Balance" pop-ups). Anyone who had it selected is moved to Kilo Auto.', 'BazaarLink: removed.', 'Quota errors: a provider that says too many requests (for example Gemini with a 429) now rests for a few minutes and is skipped, instead of failing on every reply.', 'Notices now say plainly what happened, for example "its free quota or rate limit is used up for now".'] },
         { v: '2026-12-12-y', d: '12 Dec 2026', t: 'Python runs in the background', items: ['Python: runs now go on the server as background jobs, so a run keeps going if you reload or close the page.', 'Python: when you come back, the finished result is picked up and the AI carries on with it.', 'Python: the card shows when a run is waiting in line or the sandbox is waking up.', 'AI: told to use Python for calculations and data instead of working them out itself.'] },
         { v: '2026-12-12-x', d: '12 Dec 2026', t: 'Web reading fix', items: ['Fixed: after the AI read a web page with Python, the model sometimes sent back an empty reply because the result was full of link lists. Page results now print as readable text, and the AI is told to print only the text.', 'The AI now starts with a web search for news instead of one fixed home page.'] },
         { v: '2026-12-12-w', d: '12 Dec 2026', t: 'AI tools', items: ['Calculator: the AI uses a real calculator for exact arithmetic instead of guessing.', 'Time and date: the AI reads the real date and time (any time zone) and can count days between dates.', 'Notes: the AI can save, list and delete notes for you. You can also write them in Settings > Notes.', 'Reminders: the AI can set, list and cancel reminders. They notify you only while this page is open.', 'Each use shows as a small Tool card in the chat. Switch it off in Settings > AI tools. Off in Kids mode.'] },
