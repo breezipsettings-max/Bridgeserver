@@ -810,6 +810,7 @@ function renderMarkdown(target, text, final) {
         grp.append(dl, btn); bar.append(grp);
         pre.replaceWith(box);
         box.append(bar, pre);
+        if (final && fname && typeof fileCard2 === 'function' && typeof activeChat === 'function' && activeChat() && !(target.closest && target.closest('#shared-view'))) box.replaceWith(fileCard2(fname, pre.textContent, lang));
     });
 }
 
@@ -4347,6 +4348,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-i', d: '13 Dec 2026', t: 'File cards', items: ['File cards: a file the AI writes now shows as a card (name and type) instead of a long code box. Click it to open the panel.', 'Files panel: opens by itself when the AI finishes a file (wide screens).', 'Python files: text files a program saves (for example .py) have an Open button next to the download link.', 'AI: asked to create a file, it now writes the file in the chat instead of running a program that writes it.'] },
         { v: '2026-12-13-h', d: '13 Dec 2026', t: 'Files panel', items: ['Files panel: a file the AI writes (File: name.ext) opens in a side panel with the Open button on its code box.', 'Files panel: tabs for several files, Code and Preview (live for .html, .svg and .md), Copy, Download and Edit.', 'Files panel: when the AI sends a new version of an open file, the panel updates. The + button lists the other files of the chat.', 'Files panel: on a wide screen it sits beside the chat and its edge can be dragged; on a phone it covers the screen.'] },
         { v: '2026-12-13-g', d: '13 Dec 2026', t: 'Faster loading', items: ['The page is now sent compressed, about 4 times smaller (roughly 240 KB instead of 930 KB), so it opens faster, most of all on a phone or a slow connection.', 'The ZIP reader is no longer loaded at the start. It is fetched only when you attach a ZIP, Word, PowerPoint or Excel file, or press Download all.'] },
         { v: '2026-12-13-f', d: '13 Dec 2026', t: 'Categories and a better suggestion box', items: ['Start screen: new category chips (Code, Create, Write, Learn, Life stuff) with icons. Tap one to see cards for it, tap it again to go back.', 'New starter cards for Create, Write, Learn and Life stuff. They fill the message box like the old ones.', 'Send a suggestion: pick Idea, Bug report or Something else, add a screenshot, and see a live character counter. Ctrl+Enter sends.', 'Bug reports also send your browser, screen size and app version. Never your chats.', 'On Discord, suggestions now arrive as a colored card with the type, name, time and screenshot.'] },
@@ -4794,7 +4796,13 @@ let noteOutputs = function (c, files) {                     // remember the name
         const wrap = el('div');
         if (/^(png|jpe?g|gif|webp)$/.test(ext)) { const im = el('img', 'run-img'); im.src = url; im.alt = f.name; wrap.append(im); }
         const a = el('a'); a.href = url; a.download = f.name; a.append(document.createTextNode('\u2B07 ' + f.name + ' '), el('small', null, sz(f.size)));
-        wrap.append(a); return wrap;
+        wrap.append(a);
+        if (/^(py|js|html?|css|json|md|txt|csv|sh|sql|ya?ml|xml|svg|log|ts|c|cpp|java|go|rs)$/.test(ext) && (f.size || 0) <= 300000 && typeof openFilePanel === 'function' && activeChat()) {
+            const ob = el('button', 'run-open', tt('Open')); ob.type = 'button';
+            ob.onclick = () => { try { const bin = atob(f.b64 || ''), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); openFilePanel(f.name, new TextDecoder().decode(u8), ext); } catch (er) { toast('Could not open this file.'); } };
+            a.after(ob);
+        }
+        return wrap;
     }
     async function runPy(src, out, files, btn, lab) {
         if (btn._ac) { btn._ac.abort(); return; }
@@ -5084,6 +5092,7 @@ let noteOutputs = function (c, files) {                     // remember the name
             auto
                 ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Do not work out calculations, counts, sorting, dates or data in your head: run Python and quote only its real output. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for plain knowledge, writing or advice that needs no computing. A run goes on in the background on the server, so it also survives a page reload. A plain ```python block is only shown with a Run button for the user. FILES KEEP: files you save in out/ in this chat (and files the user attached) are kept for about an hour, so a LATER program of this chat finds them in the folder in/ under the same names: load them instead of rebuilding, and save the new version into out/.'
                 : 'Python blocks get a Run button for the user. You cannot run code yourself: after a Python block never write that you are running it, never write what it prints and never invent output. Tell the user to press Run; the real output appears under the block, labelled Output.',
+            'FILES FOR THE USER: when the user asks you to create or write a file (code, a web page, notes, a README, a script), do NOT run a program that writes it. Put the whole content in ONE normal code block (no run) with File: name.ext on its own line right before it; the site shows it as a file card that opens in a side panel with Copy and Download. Use out/ only for things a program computes (charts, Word, Excel, PowerPoint, PDF, data files). Never say a file is in the Outputs panel unless the run result lists it.',
             'PROGRAM RULES: input() has no keyboard. For a game or a program that asks questions, NEVER pretend to play it and never write made-up turns or output: either write a version that plays itself (random or scripted choices, printing every step), or tell the user to press Run and type the answers when asked (the page feeds them to input() in order). The value of the last line is printed automatically, like a notebook. Save files in the folder out/ (it exists), for example out/report.docx; they appear in the Outputs panel as downloads. Charts: plt.savefig("out/chart.png") (plt.show() is saved automatically too). Text files the user attached in this chat are in the folder in/ under the same names. INSTALLED: ' + lib + '.' + (more.length ? ' ALSO INSTALLED (import them by these names): ' + more.join(', ') + '.' : '') + ' NEURAL NETWORKS AND BOOSTED TREES: Keras, TensorFlow, PyTorch and JAX are NOT installed and cannot be (too big for this server), so never write Keras or TensorFlow code and never try them first: use sklearn.neural_network.MLPClassifier or MLPRegressor (for example hidden_layer_sizes=(64, 32), max_iter=500, inputs scaled with StandardScaler; small data only, a run stops after about ' + secs + ' seconds) and sklearn.ensemble.HistGradientBoostingClassifier or HistGradientBoostingRegressor instead of xgboost or lightgbm. If the user asks for Keras, say once that it is not available here and use scikit-learn. Not installed either: spacy, nltk, catboost, and programs such as ffmpeg, tesseract or LibreOffice. The machine has about 512 MB of memory: keep data and images small. Not allowed: subprocess, socket, ctypes, eval, exec, os.system, os.environ, getattr or setattr with a variable name (a plain getattr(obj, "name") is fine), importing the service\'s own files, and files outside in/ and out/.',
             'INTERNET from Python (public websites on ports 80 and 443 only; text only, no JavaScript, no logins): import web, then web.search("words") gives a list of {title, url, snippet}; web.research("question", pages=3) searches, opens the best pages and prints their text; web.text(url) gives the text of one page (HTML, text, JSON or PDF; print(web.text(url)) is the simplest way); web.read(url) returns a dict with title, text and links, so print only what you need, for example print(page["text"]), never the whole dict; web.json(url) reads a public JSON API; web.save(url, "name.png") downloads a file into out/. THIS IS YOUR ONLY WAY TO USE THE INTERNET: you cannot browse or search by yourself, so never say you searched, looked something up or checked online unless you ran one of these in a ```python run block and are quoting its real output. When the user asks you to search, or needs current or checkable facts (news, prices, versions, weather, who holds a job now, anything that may have changed), FIRST run web.research("short query") (or web.search, then print(web.text(url)) for the best result); for news start with web.research, not with one fixed home page; and answer only from what it printed, never from memory, and give the web addresses you used. Some sites refuse automated visitors: if a page is blocked or empty say so honestly and try another source. Never make up what a page says.'
         ].join('\n\n');
@@ -6258,7 +6267,7 @@ const _rtFP = renderThread;
 renderThread = function () { _rtFP.apply(this, arguments); if (FP.chatId && FP.chatId !== activeId) fpReset(); };
 const _sbFP = setBusy;
 setBusy = function (b) { const was = busy; _sbFP(b); if (was && !b) setTimeout(fpSync, 400); };
-const FP_TEXT = 'Files: a file you write with File: name.ext opens in a side panel with Copy, Download and, for .html, .svg and .md files, a live preview. For a web page write ONE complete self-contained .html file (inline CSS and JS, no local files). When the user asks you to change a file you already wrote, return the whole updated file under the same name, so the open panel updates.';
+const FP_TEXT = 'Files: when asked to create a file, write it as a code block with File: name.ext before it (never by running a program that writes it). A file you write with File: name.ext opens in a side panel with Copy, Download and, for .html, .svg and .md files, a live preview. For a web page write ONE complete self-contained .html file (inline CSS and JS, no local files). When the user asks you to change a file you already wrote, return the whole updated file under the same name, so the open panel updates.';
 const _esFP = extraSystem;
 extraSystem = function () { return [document.body.classList.contains('kids') ? '' : FP_TEXT, _esFP()].filter(Boolean).join('\n\n'); };
 {
@@ -6290,6 +6299,59 @@ extraSystem = function () { return [document.body.classList.contains('kids') ? '
     document.head.append(st);
 }
 Object.assign(RU_X, { 'Open': 'Открыть', 'Preview': 'Просмотр', 'Code': 'Код', 'Edit': 'Изменить', 'Files in this chat': 'Файлы в этом чате', 'Close panel': 'Закрыть панель', 'Close file': 'Закрыть файл', 'No other files in this chat.': 'В этом чате нет других файлов.', 'Open in the side panel': 'Открыть в боковой панели' });
+
+/* ---------- Round 65: file cards in the chat (like Claude), auto-open, Python outputs open in the panel ---------- */
+const FC_CODE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg>';
+const FC_DOC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+function fcDownload(name, text) {
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); a.download = name;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(tf('Saved {0}', name));
+}
+function fileCard2(name, text, lang) {
+    const e = fpExt({ name, lang }), codeish = !/^(txt|md|csv|rtf|log)$/.test(e);
+    const card = el('div', 'fcard2' + (e === 'html' ? ' web' : codeish ? ' cod' : ' doc')); card.tabIndex = 0; card.setAttribute('role', 'button'); card.title = name;
+    const ic = el('span', 'fc2-ic'); ic.innerHTML = e === 'html' ? icon('globe') : (codeish ? FC_CODE : FC_DOC);
+    const base = name.replace(/\.\w+$/, '').replace(/[_-]+/g, ' ').trim() || name;
+    const tx = el('span', 'fc2-tx'); tx.append(el('code', 'fc2-t', base.charAt(0).toUpperCase() + base.slice(1)), el('code', 'fc2-s', (codeish ? 'Code \u00b7 ' : '') + e.toUpperCase()));
+    const dl = el('button', 'icon-btn fc2-dl', '\u2B07'); dl.type = 'button'; dl.title = 'Download'; dl.setAttribute('aria-label', 'Download');
+    dl.onclick = ev => { ev.stopPropagation(); fcDownload(name, text); };
+    card.append(ic, tx, dl);
+    const open = () => openFilePanel(name, text, lang);
+    card.onclick = open; card.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); } };
+    return card;
+}
+function fpLastReplyFiles() {
+    const c = activeChat(); if (!c) return [];
+    const m = c.messages[c.messages.length - 1]; if (!m || m.role !== 'assistant' || typeof m.text !== 'string') return [];
+    const re = /(?:^|\n)[ \t]*(?:file|filename)[ \t]*:[ \t]*`?([\w.\-\/]+\.\w{1,6})`?[ \t]*\r?\n+(`{3,}|~{3,})([\w+#-]*)[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/gi, out = []; let x;
+    while ((x = re.exec(m.text))) out.push({ name: x[1].split('/').pop(), lang: x[3] || '', text: x[4] });
+    return out;
+}
+function fpAutoOpen() { // like Claude: the file the AI just wrote opens by itself (wide screens only; on a phone the panel would cover the chat)
+    if (innerWidth < 1100 || document.body.classList.contains('kids') || prefs.fpAuto === false) return;
+    const fs = fpLastReplyFiles(); if (!fs.length) return;
+    const f = fs[fs.length - 1], cur = FP.files[FP.active];
+    if (cur && cur.name === f.name && cur.text === f.text && !$('#fpanel').hidden) return;
+    openFilePanel(f.name, f.text, f.lang);
+}
+const _sbFC = setBusy;
+setBusy = function (b) { const was = busy; _sbFC(b); if (was && !b) setTimeout(fpAutoOpen, 700); };
+{
+    const st = document.createElement('style');
+    st.textContent = [
+        '.fcard2{display:flex;align-items:center;gap:12px;margin:.8em 0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--raised);cursor:pointer;max-width:460px}',
+        '.fcard2:hover,.fcard2:focus-visible{border-color:var(--accent);outline:0}',
+        '.fc2-ic{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;background:color-mix(in srgb,#2f6fd6 16%,var(--surface));color:#2f6fd6}',
+        '.fcard2.web .fc2-ic{background:color-mix(in srgb,#c98a12 18%,var(--surface));color:#b9770e}.fcard2.cod .fc2-ic{background:color-mix(in srgb,#7a5af0 15%,var(--surface));color:#6a47e0}',
+        '.fc2-tx{display:flex;flex-direction:column;min-width:0;flex:1}.fc2-t,.fc2-s{font-family:inherit;background:none;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+        '.fc2-t{font-size:15px;font-weight:500;color:var(--ink)}.fc2-s{font-size:13px;color:var(--muted)}',
+        '.fc2-dl{flex:none;font-size:15px;width:32px;height:32px}',
+        '.run-files .run-open{margin-left:6px;border:1px solid var(--line);border-radius:8px;background:var(--raised);padding:2px 9px;font-size:12px}',
+        'body.kids .fcard2{display:none}'
+    ].join('\n');
+    document.head.append(st);
+}
+const FC_SEED = ['Download', 'Open', 'Code'];
 
 /* ---------- Round 64: translation seed for the newest texts (chips, cards, suggestion window, files panel) ---------- */
 const R63_SEED = ["Categories", "Type", "At least 5 characters", "For bug reports we also send your browser, screen size and app version. Nothing from your chats.", "Add a screenshot", "Remove", "Your name or how to reach you (optional)", "Send", "Cancel", "Sending…", "Got an idea or found a bug? It goes straight to the site owner on Discord. Your chats and files are not attached. Please do not write passwords or private details.", "Code", "Make a small tool", "Describe it and get working code", "Create", "Write a short story", "Pick the idea, I write the tale", "Brainstorm ideas", "Lots of options, no filter", "Name something", "A project, a pet, a band, a shop", "Build a world", "Characters, places and a plot hook", "Write", "Draft an email", "Say who it is for and what you need", "Polish my writing", "Paste a text, get a cleaner version", "Summarize a text", "Short version of something long", "Write a cover letter", "From a job post and a few facts", "Learn", "Explain a topic", "Plain words, then go deeper", "Quiz me", "Test what you know, one question at a time", "Make a study plan", "A schedule that fits your time", "Life stuff", "Plan my day", "Turn a messy list into a schedule", "Idea", "Tell us your idea. What would you like to see?", "Bug report", "What went wrong? What did you do, and what did you expect to happen?", "Something else", "Tell us what is on your mind.", "Open", "Preview", "Copy", "Download", "Edit", "Files in this chat", "Close panel", "Close file", "No other files in this chat.", "Open in the side panel", "Files panel", "Edit this in a bigger window, or ask the AI to change it"];
