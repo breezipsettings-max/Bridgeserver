@@ -805,6 +805,7 @@ function renderMarkdown(target, text, final) {
             pv.onclick = () => openPreview(fname || 'Preview', pre.textContent);
             grp.append(pv);
         }
+        if (final && (fname || /^(html?|svg|markdown|md)$/i.test(lang)) && typeof openFilePanel === 'function') { const fpb = el('button', 'copy fp-open', 'Open'); fpb.type = 'button'; fpb.title = 'Open in the side panel'; fpb.onclick = () => openFilePanel(fname || ('file.' + (EXT[lang.toLowerCase()] || 'txt')), pre.textContent, lang); grp.append(fpb); }
         if (final) { const cvb = el('button', 'copy', 'Canvas'); cvb.type = 'button'; cvb.title = 'Edit this in a bigger window'; cvb.onclick = () => openCanvas(pre.textContent, fname || lang || 'Canvas'); grp.append(cvb); }
         grp.append(dl, btn); bar.append(grp);
         pre.replaceWith(box);
@@ -4346,6 +4347,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-h', d: '13 Dec 2026', t: 'Files panel', items: ['Files panel: a file the AI writes (File: name.ext) opens in a side panel with the Open button on its code box.', 'Files panel: tabs for several files, Code and Preview (live for .html, .svg and .md), Copy, Download and Edit.', 'Files panel: when the AI sends a new version of an open file, the panel updates. The + button lists the other files of the chat.', 'Files panel: on a wide screen it sits beside the chat and its edge can be dragged; on a phone it covers the screen.'] },
         { v: '2026-12-13-g', d: '13 Dec 2026', t: 'Faster loading', items: ['The page is now sent compressed, about 4 times smaller (roughly 240 KB instead of 930 KB), so it opens faster, most of all on a phone or a slow connection.', 'The ZIP reader is no longer loaded at the start. It is fetched only when you attach a ZIP, Word, PowerPoint or Excel file, or press Download all.'] },
         { v: '2026-12-13-f', d: '13 Dec 2026', t: 'Categories and a better suggestion box', items: ['Start screen: new category chips (Code, Create, Write, Learn, Life stuff) with icons. Tap one to see cards for it, tap it again to go back.', 'New starter cards for Create, Write, Learn and Life stuff. They fill the message box like the old ones.', 'Send a suggestion: pick Idea, Bug report or Something else, add a screenshot, and see a live character counter. Ctrl+Enter sends.', 'Bug reports also send your browser, screen size and app version. Never your chats.', 'On Discord, suggestions now arrive as a colored card with the type, name, time and screenshot.'] },
         { v: '2026-12-13-e', d: '13 Dec 2026', t: 'Python libraries and neural networks', items: ['Python: the AI now knows about 45 more installed libraries (dates and holidays, phone numbers, tables, JSON tools, archives and more).', 'Python: Keras, TensorFlow and PyTorch cannot run on this server. The AI no longer tries them first: it builds neural networks with scikit-learn, and a failed import now says what to use instead.', 'Python: the internet helper (import web) works again inside programs.']},
@@ -6145,6 +6147,156 @@ extraSystem = function () {
     };
     Object.assign(RU_X, { 'Add a screenshot': 'Добавить скриншот', 'Remove': 'Убрать', 'Send': 'Отправить', 'Cancel': 'Отмена', 'At least 5 characters': 'Минимум 5 символов' });
 }
+
+/* ---------- Round 64: files side panel (tabs, Code/Preview, Copy, Download) ---------- */
+const FP = { files: [], active: -1, chatId: '' };
+const FP_EXT = { javascript: 'js', typescript: 'ts', python: 'py', markdown: 'md', bash: 'sh', shell: 'sh', yaml: 'yml', htm: 'html' };
+function fpExt(f) { const m = /\.(\w{1,6})$/.exec(f.name || ''); let e = (m ? m[1] : (f.lang || 'txt')).toLowerCase(); return FP_EXT[e] || e; }
+function fpKind(f) { const e = fpExt(f); return e === 'html' || e === 'svg' || e === 'md' ? e : ''; }
+function fpChatFiles() {
+    const c = activeChat(), out = new Map();
+    if (!c) return [];
+    const re = /(?:^|\n)[ \t]*(?:file|filename)[ \t]*:[ \t]*`?([\w.\-\/]+\.\w{1,6})`?[ \t]*\r?\n+(`{3,}|~{3,})([\w+#-]*)[^\n]*\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/gi;
+    c.messages.forEach(m => {
+        if (m.role !== 'assistant' || typeof m.text !== 'string') return;
+        let x; re.lastIndex = 0;
+        while ((x = re.exec(m.text))) { const name = x[1].split('/').pop(); out.set(name, { name, lang: x[3] || '', text: x[4] }); }
+    });
+    return [...out.values()];
+}
+function fpEnsure() {
+    let p = $('#fpanel');
+    if (p) return p;
+    p = el('aside', 'fpanel'); p.id = 'fpanel'; p.hidden = true; p.setAttribute('aria-label', 'Files');
+    p.innerHTML = '<div class="fp-grip" id="fp-grip" role="separator" aria-orientation="vertical"></div>' +
+        '<div class="fp-top"><div class="fp-tabs" id="fp-tabs"></div><button class="icon-btn" id="fp-add" type="button" aria-label="Files in this chat" title="Files in this chat"></button><button class="icon-btn" id="fp-x" type="button" aria-label="Close panel"></button></div>' +
+        '<div class="fp-bar"><div class="fp-seg" id="fp-seg"></div><span class="fp-sp"></span><button class="copy" id="fp-copy" type="button">Copy</button><button class="copy dl-main" id="fp-dl" type="button">Download</button><button class="copy" id="fp-edit" type="button" title="Edit this in a bigger window, or ask the AI to change it">Edit</button></div>' +
+        '<div class="fp-body" id="fp-body"></div>';
+    appEl.append(p);
+    $('#fp-add').innerHTML = icon('plus'); $('#fp-x').innerHTML = icon('close');
+    $('#fp-x').onclick = fpClose;
+    $('#fp-copy').onclick = () => { const f = FP.files[FP.active]; if (f) copyText(f.text).then(() => toast('Copied.'), () => {}); };
+    $('#fp-dl').onclick = () => {
+        const f = FP.files[FP.active]; if (!f) return;
+        const a = el('a'); a.href = URL.createObjectURL(new Blob([f.text], { type: 'text/plain;charset=utf-8' })); a.download = f.name;
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(tf('Saved {0}', f.name));
+    };
+    $('#fp-edit').onclick = () => { const f = FP.files[FP.active]; if (f) openCanvas(f.text, f.name); };
+    $('#fp-add').onclick = e => {
+        e.stopPropagation(); document.getElementById('fp-menu')?.remove();
+        const open = new Set(FP.files.map(f => f.name)), rest = fpChatFiles().filter(f => !open.has(f.name));
+        if (!rest.length) { toast('No other files in this chat.', 2200); return; }
+        const m = el('div', 'fp-menu'); m.id = 'fp-menu';
+        rest.forEach(f => { const b = el('button'); b.type = 'button'; b.append(el('code', null, f.name)); b.onclick = () => { m.remove(); openFilePanel(f.name, f.text, f.lang); }; m.append(b); });
+        p.append(m);
+        const off = ev => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('mousedown', off, true); } };
+        setTimeout(() => document.addEventListener('mousedown', off, true), 0);
+    };
+    p.addEventListener('keydown', e => { if (e.key === 'Escape') { const mm = $('#fp-menu'); if (mm) mm.remove(); else fpClose(); } });
+    const grip = $('#fp-grip');
+    grip.addEventListener('pointerdown', e => {
+        e.preventDefault(); grip.setPointerCapture(e.pointerId);
+        const mv = ev => { const w = Math.max(320, Math.min(innerWidth * 0.7, innerWidth - ev.clientX)); appEl.style.setProperty('--fpw', Math.round(w) + 'px'); };
+        const up = () => { grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); try { localStorage.setItem('cse.fpw', appEl.style.getPropertyValue('--fpw')); } catch (er) { /* private mode */ } };
+        grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up);
+    });
+    try { const w = localStorage.getItem('cse.fpw'); if (/^\d{3,4}px$/.test(w || '')) appEl.style.setProperty('--fpw', w); } catch (e) { /* none */ }
+    return p;
+}
+function fpClose() { const p = $('#fpanel'); if (p) p.hidden = true; appEl.classList.remove('fp-on'); document.getElementById('fp-menu')?.remove(); }
+function fpReset() { FP.files = []; FP.active = -1; FP.chatId = ''; fpClose(); }
+function fpRender() {
+    const p = fpEnsure(), f = FP.files[FP.active];
+    if (!f) { fpClose(); return; }
+    const tabs = $('#fp-tabs'); tabs.replaceChildren();
+    FP.files.forEach((x, i) => {
+        const t = el('div', 'fp-tab' + (i === FP.active ? ' on' : '')); t.title = x.name;
+        const b = el('button'); b.type = 'button'; b.append(el('code', null, x.name)); b.onclick = () => { FP.active = i; fpRender(); };
+        const c = el('button', 'fp-tx'); c.type = 'button'; c.innerHTML = icon('close'); c.setAttribute('aria-label', 'Close file');
+        c.onclick = e => { e.stopPropagation(); FP.files.splice(i, 1); FP.active = Math.min(FP.active - (i < FP.active ? 1 : 0), FP.files.length - 1); fpRender(); };
+        t.append(b, c); tabs.append(t);
+    });
+    const kind = fpKind(f), view = kind ? (f.view || 'preview') : 'code', seg = $('#fp-seg'); seg.replaceChildren();
+    if (kind) [['code', 'Code'], ['preview', 'Preview']].forEach(([v, lab]) => {
+        const b = el('button', null, lab); b.type = 'button'; b.setAttribute('aria-pressed', String(view === v));
+        b.onclick = () => { f.view = v; fpRender(); }; seg.append(b);
+    });
+    const body = $('#fp-body'); body.replaceChildren();
+    if (view === 'preview') {
+        if (kind === 'md') {
+            const d = el('div', 'prose fp-md');
+            if (window.marked && window.DOMPurify) { d.innerHTML = DOMPurify.sanitize(marked.parse(f.text, { gfm: true })); d.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; }); } else d.textContent = f.text;
+            body.append(d);
+        } else {
+            const fr = el('iframe', 'fp-frame'); fr.title = 'Preview of ' + f.name; fr.setAttribute('referrerpolicy', 'no-referrer');
+            if (kind === 'html') { fr.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals'); fr.srcdoc = f.text; }
+            else { fr.setAttribute('sandbox', ''); fr.srcdoc = '<!doctype html><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fff">' + f.text; }
+            body.append(fr);
+        }
+    } else {
+        const pre = el('pre', 'fp-pre'), code = el('code'); code.textContent = f.text;
+        const lg = fpExt(f); if (window.hljs && hljs.getLanguage(lg) && f.text.length < 150000) { code.className = 'language-' + lg; try { hljs.highlightElement(code); } catch (e) { /* plain */ } }
+        pre.append(code); body.append(pre);
+    }
+    p.hidden = false; appEl.classList.add('fp-on');
+}
+function openFilePanel(name, text, lang) {
+    if (!activeChat()) return;
+    FP.chatId = activeId;
+    const i = FP.files.findIndex(f => f.name === name);
+    if (i >= 0) { if (FP.files[i].text !== text) { FP.files[i].text = text; } FP.active = i; }
+    else { FP.files.push({ name, text, lang: lang || '' }); FP.active = FP.files.length - 1; }
+    fpRender();
+}
+function fpSync() { // a newer version of an open file written in the chat replaces the open one
+    if (!FP.files.length || FP.chatId !== activeId) return;
+    const latest = new Map(fpChatFiles().map(f => [f.name, f])); let changed = false;
+    FP.files.forEach((f, i) => { const n = latest.get(f.name); if (n && n.text !== f.text) { f.text = n.text; changed = true; } });
+    if (changed) fpRender();
+}
+const _rtFP = renderThread;
+renderThread = function () { _rtFP.apply(this, arguments); if (FP.chatId && FP.chatId !== activeId) fpReset(); };
+const _sbFP = setBusy;
+setBusy = function (b) { const was = busy; _sbFP(b); if (was && !b) setTimeout(fpSync, 400); };
+const FP_TEXT = 'Files: a file you write with File: name.ext opens in a side panel with Copy, Download and, for .html, .svg and .md files, a live preview. For a web page write ONE complete self-contained .html file (inline CSS and JS, no local files). When the user asks you to change a file you already wrote, return the whole updated file under the same name, so the open panel updates.';
+const _esFP = extraSystem;
+extraSystem = function () { return [document.body.classList.contains('kids') ? '' : FP_TEXT, _esFP()].filter(Boolean).join('\n\n'); };
+{
+    const st = document.createElement('style');
+    st.textContent = [
+        '.fpanel{display:none}',
+        '.fpanel:not([hidden]){display:flex;flex-direction:column;min-width:0;min-height:0;position:fixed;top:0;right:0;bottom:0;width:min(640px,100vw);z-index:46;background:var(--bg);border-left:1px solid var(--line);box-shadow:var(--shadow)}',
+        '@media (min-width:1100px){.app.fp-on{grid-template-columns:var(--sidebar) minmax(0,1fr) var(--fpw,min(46vw,640px))}.fpanel:not([hidden]){position:relative;width:auto;z-index:auto;box-shadow:none}}',
+        '@media (max-width:640px){.fpanel:not([hidden]){width:100vw}}',
+        '.fp-grip{display:none}@media (min-width:1100px){.fp-grip{display:block;position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2}.fp-grip:hover{background:color-mix(in srgb,var(--accent) 35%,transparent)}}',
+        '.fp-top{display:flex;align-items:center;gap:4px;padding:8px 8px 0 8px;border-bottom:1px solid var(--line)}',
+        '.fp-tabs{display:flex;flex:1;min-width:0;gap:2px;overflow-x:auto}',
+        '.fp-tab{display:flex;align-items:center;flex:none;max-width:200px;border:1px solid transparent;border-bottom:0;border-radius:9px 9px 0 0;color:var(--muted)}',
+        '.fp-tab.on{background:var(--surface);border-color:var(--line);color:var(--ink);font-weight:500}',
+        '.fp-tab button{border:0;background:none;color:inherit;padding:7px 4px 7px 10px;min-width:0}',
+        '.fp-tab code{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;font:12.5px var(--mono)}',
+        '.fp-tab .fp-tx{padding:6px 7px;display:grid;place-items:center;border-radius:7px;opacity:.6}.fp-tx svg{width:13px;height:13px}.fp-tx:hover{opacity:1;background:var(--raised)}',
+        '.fp-bar{display:flex;align-items:center;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line)}.fp-sp{flex:1}',
+        '.fp-seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}',
+        '.fp-seg button{border:0;background:none;padding:4px 12px;font-size:12.5px;color:var(--muted)}.fp-seg button[aria-pressed=true]{background:var(--raised);color:var(--ink);font-weight:600}',
+        '.fp-body{flex:1;min-height:0;overflow:auto;background:var(--code-bg,var(--surface))}',
+        '.fp-pre{margin:0;padding:14px 16px;font:13px/1.6 var(--mono);white-space:pre;overflow:auto;min-height:100%;box-sizing:border-box}.fp-pre code{font-family:inherit;background:none;padding:0}',
+        '.fp-frame{display:block;width:100%;height:100%;border:0;background:#fff}',
+        '.fp-md{padding:16px 20px;background:var(--bg);min-height:100%;box-sizing:border-box}',
+        '.fp-menu{position:absolute;top:44px;right:44px;z-index:5;min-width:200px;max-width:80%;max-height:50vh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 8px 28px rgba(0,0,0,.18)}',
+        '.fp-menu button{display:block;width:100%;padding:8px 10px;border:0;border-radius:8px;background:none;text-align:left}.fp-menu button:hover{background:var(--raised)}.fp-menu code{font:12.5px var(--mono)}',
+        'body.kids #fpanel,body.kids .fp-open{display:none!important}'
+    ].join('\n');
+    document.head.append(st);
+}
+Object.assign(RU_X, { 'Open': 'Открыть', 'Preview': 'Просмотр', 'Code': 'Код', 'Edit': 'Изменить', 'Files in this chat': 'Файлы в этом чате', 'Close panel': 'Закрыть панель', 'Close file': 'Закрыть файл', 'No other files in this chat.': 'В этом чате нет других файлов.', 'Open in the side panel': 'Открыть в боковой панели' });
+
+/* ---------- Round 64: translation seed for the newest texts (chips, cards, suggestion window, files panel) ---------- */
+const R63_SEED = ["Categories", "Type", "At least 5 characters", "For bug reports we also send your browser, screen size and app version. Nothing from your chats.", "Add a screenshot", "Remove", "Your name or how to reach you (optional)", "Send", "Cancel", "Sending…", "Got an idea or found a bug? It goes straight to the site owner on Discord. Your chats and files are not attached. Please do not write passwords or private details.", "Code", "Make a small tool", "Describe it and get working code", "Create", "Write a short story", "Pick the idea, I write the tale", "Brainstorm ideas", "Lots of options, no filter", "Name something", "A project, a pet, a band, a shop", "Build a world", "Characters, places and a plot hook", "Write", "Draft an email", "Say who it is for and what you need", "Polish my writing", "Paste a text, get a cleaner version", "Summarize a text", "Short version of something long", "Write a cover letter", "From a job post and a few facts", "Learn", "Explain a topic", "Plain words, then go deeper", "Quiz me", "Test what you know, one question at a time", "Make a study plan", "A schedule that fits your time", "Life stuff", "Plan my day", "Turn a messy list into a schedule", "Idea", "Tell us your idea. What would you like to see?", "Bug report", "What went wrong? What did you do, and what did you expect to happen?", "Something else", "Tell us what is on your mind.", "Open", "Preview", "Copy", "Download", "Edit", "Files in this chat", "Close panel", "Close file", "No other files in this chat.", "Open in the side panel", "Files panel", "Edit this in a bigger window, or ask the AI to change it"];
+const seedR63 = () => { if ((prefs.lang || 'en') === 'en') return; R63_SEED.forEach(s => { if (!trDict[s]) trQueue.add(s); }); trFlush(); };
+const _alR63 = applyLang;
+applyLang = function () { _alR63(); seedR63(); };
+seedR63();
 
 /* ---------- boot ---------- */
 applyTheme();
