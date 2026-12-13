@@ -812,6 +812,7 @@ function renderMarkdown(target, text, final) {
         box.append(bar, pre);
         if (final && fname && typeof fileCard2 === 'function' && typeof activeChat === 'function' && activeChat() && !(target.closest && target.closest('#shared-view'))) box.replaceWith(fileCard2(fname, pre.textContent, lang));
     });
+    if (final && typeof addDownloadAll === 'function') addDownloadAll(target);
 }
 
 /* ---------- rendering ---------- */
@@ -4348,6 +4349,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-j', d: '13 Dec 2026', t: 'Files panel, like Claude', items: ['Download all: when the AI writes several files in one reply, a Download all button makes one ZIP.', 'Files panel: file icons on the tabs, the + button sits next to the tabs, Expand (full screen) and Hide side panel buttons.', 'Files panel: file type label, and Copy has a menu with Download as ... and Print as PDF.'] },
         { v: '2026-12-13-i', d: '13 Dec 2026', t: 'File cards', items: ['File cards: a file the AI writes now shows as a card (name and type) instead of a long code box. Click it to open the panel.', 'Files panel: opens by itself when the AI finishes a file (wide screens).', 'Python files: text files a program saves (for example .py) have an Open button next to the download link.', 'AI: asked to create a file, it now writes the file in the chat instead of running a program that writes it.'] },
         { v: '2026-12-13-h', d: '13 Dec 2026', t: 'Files panel', items: ['Files panel: a file the AI writes (File: name.ext) opens in a side panel with the Open button on its code box.', 'Files panel: tabs for several files, Code and Preview (live for .html, .svg and .md), Copy, Download and Edit.', 'Files panel: when the AI sends a new version of an open file, the panel updates. The + button lists the other files of the chat.', 'Files panel: on a wide screen it sits beside the chat and its edge can be dragged; on a phone it covers the screen.'] },
         { v: '2026-12-13-g', d: '13 Dec 2026', t: 'Faster loading', items: ['The page is now sent compressed, about 4 times smaller (roughly 240 KB instead of 930 KB), so it opens faster, most of all on a phone or a slow connection.', 'The ZIP reader is no longer loaded at the start. It is fetched only when you attach a ZIP, Word, PowerPoint or Excel file, or press Download all.'] },
@@ -6173,23 +6175,43 @@ function fpChatFiles() {
     });
     return [...out.values()];
 }
+const FP_SV = (d, w) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+const FP_EXPAND = FP_SV('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'), FP_SHRINK = FP_SV('<path d="M20 10h-6V4M4 14h6v6M14 10l7-7M3 21l7-7"/>'), FP_HIDE = FP_SV('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>');
+const FP_NAMES = { py: 'Python', js: 'JavaScript', ts: 'TypeScript', html: 'HTML', css: 'CSS', json: 'JSON', md: 'Markdown', txt: 'Text', csv: 'CSV', svg: 'SVG', sh: 'Shell', sql: 'SQL', yml: 'YAML', xml: 'XML', java: 'Java', c: 'C', cpp: 'C++', go: 'Go', rs: 'Rust', log: 'Text', rtf: 'Text' };
+function fpDownload(f) {
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([f.text], { type: 'text/plain;charset=utf-8' })); a.download = f.name;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(tf('Saved {0}', f.name));
+}
+function fpPrint(f) {
+    const esc = x => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const body = fpKind(f) === 'md' && window.marked && window.DOMPurify ? DOMPurify.sanitize(marked.parse(f.text, { gfm: true })) : '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace">' + esc(f.text) + '</pre>';
+    const fr = el('iframe'); fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.append(fr);
+    const d = fr.contentWindow.document; d.open(); d.write('<!doctype html><meta charset="utf-8"><title>' + esc(f.name) + '</title><body style="font-family:system-ui,sans-serif">' + body); d.close();
+    setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { toast('Printing was blocked by the browser.'); } setTimeout(() => fr.remove(), 60000); }, 250);
+}
 function fpEnsure() {
     let p = $('#fpanel');
     if (p) return p;
     p = el('aside', 'fpanel'); p.id = 'fpanel'; p.hidden = true; p.setAttribute('aria-label', 'Files');
     p.innerHTML = '<div class="fp-grip" id="fp-grip" role="separator" aria-orientation="vertical"></div>' +
-        '<div class="fp-top"><div class="fp-tabs" id="fp-tabs"></div><button class="icon-btn" id="fp-add" type="button" aria-label="Files in this chat" title="Files in this chat"></button><button class="icon-btn" id="fp-x" type="button" aria-label="Close panel"></button></div>' +
-        '<div class="fp-bar"><div class="fp-seg" id="fp-seg"></div><span class="fp-sp"></span><button class="copy" id="fp-copy" type="button">Copy</button><button class="copy dl-main" id="fp-dl" type="button">Download</button><button class="copy" id="fp-edit" type="button" title="Edit this in a bigger window, or ask the AI to change it">Edit</button></div>' +
+        '<div class="fp-top"><div class="fp-tabs" id="fp-tabs"></div><button class="icon-btn" id="fp-add" type="button" aria-label="Files in this chat" title="Files in this chat"></button><span class="fp-sp"></span><button class="icon-btn" id="fp-big" type="button" aria-label="Expand" title="Expand"></button><button class="icon-btn" id="fp-x" type="button" aria-label="Hide side panel" title="Hide side panel"></button></div>' +
+        '<div class="fp-bar"><code class="fp-type" id="fp-type"></code><div class="fp-seg" id="fp-seg"></div><span class="fp-sp"></span><button class="copy" id="fp-edit" type="button" title="Edit this in a bigger window, or ask the AI to change it">Edit</button><div class="fp-split"><button class="copy" id="fp-copy" type="button">Copy</button><button class="copy" id="fp-more" type="button" aria-label="More" title="More"></button></div></div>' +
         '<div class="fp-body" id="fp-body"></div>';
     appEl.append(p);
-    $('#fp-add').innerHTML = icon('plus'); $('#fp-x').innerHTML = icon('close');
+    $('#fp-add').innerHTML = icon('plus'); $('#fp-x').innerHTML = FP_HIDE; $('#fp-big').innerHTML = FP_EXPAND; $('#fp-more').innerHTML = icon('down');
     $('#fp-x').onclick = fpClose;
-    $('#fp-copy').onclick = () => { const f = FP.files[FP.active]; if (f) copyText(f.text).then(() => toast('Copied.'), () => {}); };
-    $('#fp-dl').onclick = () => {
+    $('#fp-big').onclick = () => { const on = p.classList.toggle('big'); $('#fp-big').innerHTML = on ? FP_SHRINK : FP_EXPAND; $('#fp-big').title = on ? 'Exit full screen' : 'Expand'; $('#fp-big').setAttribute('aria-label', $('#fp-big').title); };
+    $('#fp-more').onclick = e => {
+        e.stopPropagation(); const had = document.getElementById('fp-menu'); document.getElementById('fp-menu')?.remove(); if (had) return;
         const f = FP.files[FP.active]; if (!f) return;
-        const a = el('a'); a.href = URL.createObjectURL(new Blob([f.text], { type: 'text/plain;charset=utf-8' })); a.download = f.name;
-        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(tf('Saved {0}', f.name));
+        const m = el('div', 'fp-menu fp-menu2'); m.id = 'fp-menu';
+        const it = (lab, fn) => { const b = el('button', null, lab); b.type = 'button'; b.onclick = () => { m.remove(); fn(); }; m.append(b); };
+        it(tf('Download as {0}', fpExt(f).toUpperCase()), () => fpDownload(f)); it('Print as PDF', () => fpPrint(f));
+        p.append(m);
+        const off = ev => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('mousedown', off, true); } };
+        setTimeout(() => document.addEventListener('mousedown', off, true), 0);
     };
+    $('#fp-copy').onclick = () => { const f = FP.files[FP.active]; if (f) copyText(f.text).then(() => toast('Copied.'), () => {}); };
     $('#fp-edit').onclick = () => { const f = FP.files[FP.active]; if (f) openCanvas(f.text, f.name); };
     $('#fp-add').onclick = e => {
         e.stopPropagation(); document.getElementById('fp-menu')?.remove();
@@ -6201,7 +6223,7 @@ function fpEnsure() {
         const off = ev => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('mousedown', off, true); } };
         setTimeout(() => document.addEventListener('mousedown', off, true), 0);
     };
-    p.addEventListener('keydown', e => { if (e.key === 'Escape') { const mm = $('#fp-menu'); if (mm) mm.remove(); else fpClose(); } });
+    p.addEventListener('keydown', e => { if (e.key === 'Escape') { const mm = $('#fp-menu'); if (mm) mm.remove(); else if (p.classList.contains('big')) $('#fp-big').click(); else fpClose(); } });
     const grip = $('#fp-grip');
     grip.addEventListener('pointerdown', e => {
         e.preventDefault(); grip.setPointerCapture(e.pointerId);
@@ -6212,7 +6234,7 @@ function fpEnsure() {
     try { const w = localStorage.getItem('cse.fpw'); if (/^\d{3,4}px$/.test(w || '')) appEl.style.setProperty('--fpw', w); } catch (e) { /* none */ }
     return p;
 }
-function fpClose() { const p = $('#fpanel'); if (p) p.hidden = true; appEl.classList.remove('fp-on'); document.getElementById('fp-menu')?.remove(); }
+function fpClose() { const p = $('#fpanel'); if (p) { p.hidden = true; p.classList.remove('big'); if ($('#fp-big')) $('#fp-big').innerHTML = FP_EXPAND; } appEl.classList.remove('fp-on'); document.getElementById('fp-menu')?.remove(); }
 function fpReset() { FP.files = []; FP.active = -1; FP.chatId = ''; fpClose(); }
 function fpRender() {
     const p = fpEnsure(), f = FP.files[FP.active];
@@ -6220,12 +6242,13 @@ function fpRender() {
     const tabs = $('#fp-tabs'); tabs.replaceChildren();
     FP.files.forEach((x, i) => {
         const t = el('div', 'fp-tab' + (i === FP.active ? ' on' : '')); t.title = x.name;
-        const b = el('button'); b.type = 'button'; b.append(el('code', null, x.name)); b.onclick = () => { FP.active = i; fpRender(); };
+        const b = el('button'); b.type = 'button'; const ti = el('span', 'fp-ti'), xe = fpExt(x); ti.innerHTML = xe === 'html' ? icon('globe') : /^(txt|md|csv|rtf|log)$/.test(xe) ? FC_DOC : FC_CODE; b.append(ti, el('code', null, x.name)); b.onclick = () => { FP.active = i; fpRender(); };
         const c = el('button', 'fp-tx'); c.type = 'button'; c.innerHTML = icon('close'); c.setAttribute('aria-label', 'Close file');
         c.onclick = e => { e.stopPropagation(); FP.files.splice(i, 1); FP.active = Math.min(FP.active - (i < FP.active ? 1 : 0), FP.files.length - 1); fpRender(); };
         t.append(b, c); tabs.append(t);
     });
     const kind = fpKind(f), view = kind ? (f.view || 'preview') : 'code', seg = $('#fp-seg'); seg.replaceChildren();
+    $('#fp-type').textContent = FP_NAMES[fpExt(f)] || fpExt(f).toUpperCase();
     if (kind) [['code', 'Code'], ['preview', 'Preview']].forEach(([v, lab]) => {
         const b = el('button', null, lab); b.type = 'button'; b.setAttribute('aria-pressed', String(view === v));
         b.onclick = () => { f.view = v; fpRender(); }; seg.append(b);
@@ -6279,7 +6302,7 @@ extraSystem = function () { return [document.body.classList.contains('kids') ? '
         '@media (max-width:640px){.fpanel:not([hidden]){width:100vw}}',
         '.fp-grip{display:none}@media (min-width:1100px){.fp-grip{display:block;position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2}.fp-grip:hover{background:color-mix(in srgb,var(--accent) 35%,transparent)}}',
         '.fp-top{display:flex;align-items:center;gap:4px;padding:8px 8px 0 8px;border-bottom:1px solid var(--line)}',
-        '.fp-tabs{display:flex;flex:1;min-width:0;gap:2px;overflow-x:auto}',
+        '.fp-tabs{display:flex;flex:0 1 auto;min-width:0;gap:2px;overflow-x:auto}',
         '.fp-tab{display:flex;align-items:center;flex:none;max-width:200px;border:1px solid transparent;border-bottom:0;border-radius:9px 9px 0 0;color:var(--muted)}',
         '.fp-tab.on{background:var(--surface);border-color:var(--line);color:var(--ink);font-weight:500}',
         '.fp-tab button{border:0;background:none;color:inherit;padding:7px 4px 7px 10px;min-width:0}',
@@ -6294,6 +6317,11 @@ extraSystem = function () { return [document.body.classList.contains('kids') ? '
         '.fp-md{padding:16px 20px;background:var(--bg);min-height:100%;box-sizing:border-box}',
         '.fp-menu{position:absolute;top:44px;right:44px;z-index:5;min-width:200px;max-width:80%;max-height:50vh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 8px 28px rgba(0,0,0,.18)}',
         '.fp-menu button{display:block;width:100%;padding:8px 10px;border:0;border-radius:8px;background:none;text-align:left}.fp-menu button:hover{background:var(--raised)}.fp-menu code{font:12.5px var(--mono)}',
+        '.fp-tab button:first-child{display:flex;align-items:center;gap:6px}.fp-ti{display:grid;place-items:center;flex:none}.fp-ti svg{width:15px;height:15px}',
+        '.fp-type{font:13px var(--sans,inherit);color:var(--muted);background:none;padding:0 6px 0 2px}',
+        '.fp-split{display:inline-flex;align-items:center;background:var(--raised);border-radius:9px}.fp-split .copy{color:var(--ink);padding:5px 10px}.fp-split .copy+.copy{padding:5px 7px;border-left:1px solid var(--line);border-radius:0 9px 9px 0}.fp-split svg{width:15px;height:15px}',
+        '.fp-menu2{top:78px;right:10px;min-width:190px}',
+        '.fpanel.big:not([hidden]){position:fixed!important;inset:0;width:auto!important;z-index:60}',
         'body.kids #fpanel,body.kids .fp-open{display:none!important}'
     ].join('\n');
     document.head.append(st);
@@ -6302,6 +6330,23 @@ Object.assign(RU_X, { 'Open': 'Открыть', 'Preview': 'Просмотр', '
 
 /* ---------- Round 65: file cards in the chat (like Claude), auto-open, Python outputs open in the panel ---------- */
 const FC_CODE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg>';
+const FC_DL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>';
+function addDownloadAll(target) {
+    const cards = [...target.querySelectorAll('.fcard2')]; target.querySelectorAll('.fc2-all').forEach(b => b.remove());
+    if (cards.length < 2) return;
+    const b = el('button', 'fc2-all'); b.type = 'button'; b.innerHTML = FC_DL; b.append(document.createTextNode(' '), el('span', null, 'Download all'));
+    b.onclick = async () => {
+        try { await ensureZip(); } catch (e) { toast('ZIP support failed to load', 4000); return; }
+        b.disabled = true;
+        try {
+            const z = new JSZip(), used = new Set();
+            cards.forEach(c => { let n = c._f.name, k = 1; while (used.has(n)) n = (k++) + '-' + c._f.name; used.add(n); z.file(n, c._f.text); });
+            const blob = await z.generateAsync({ type: 'blob' }), a = el('a'); a.href = URL.createObjectURL(blob); a.download = 'files.zip';
+            document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        } catch (e) { toast('Could not make the ZIP.', 4000); } finally { b.disabled = false; }
+    };
+    cards[cards.length - 1].after(b);
+}
 const FC_DOC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
 function fcDownload(name, text) {
     const a = el('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); a.download = name;
@@ -6313,9 +6358,9 @@ function fileCard2(name, text, lang) {
     const ic = el('span', 'fc2-ic'); ic.innerHTML = e === 'html' ? icon('globe') : (codeish ? FC_CODE : FC_DOC);
     const base = name.replace(/\.\w+$/, '').replace(/[_-]+/g, ' ').trim() || name;
     const tx = el('span', 'fc2-tx'); tx.append(el('code', 'fc2-t', base.charAt(0).toUpperCase() + base.slice(1)), el('code', 'fc2-s', (codeish ? 'Code \u00b7 ' : '') + e.toUpperCase()));
-    const dl = el('button', 'icon-btn fc2-dl', '\u2B07'); dl.type = 'button'; dl.title = 'Download'; dl.setAttribute('aria-label', 'Download');
+    const dl = el('button', 'icon-btn fc2-dl'); dl.innerHTML = FC_DL; dl.type = 'button'; dl.title = 'Download'; dl.setAttribute('aria-label', 'Download');
     dl.onclick = ev => { ev.stopPropagation(); fcDownload(name, text); };
-    card.append(ic, tx, dl);
+    card.append(ic, tx, dl); card._f = { name, text };
     const open = () => openFilePanel(name, text, lang);
     card.onclick = open; card.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); } };
     return card;
@@ -6347,7 +6392,8 @@ setBusy = function (b) { const was = busy; _sbFC(b); if (was && !b) setTimeout(f
         '.fc2-t{font-size:15px;font-weight:500;color:var(--ink)}.fc2-s{font-size:13px;color:var(--muted)}',
         '.fc2-dl{flex:none;font-size:15px;width:32px;height:32px}',
         '.run-files .run-open{margin-left:6px;border:1px solid var(--line);border-radius:8px;background:var(--raised);padding:2px 9px;font-size:12px}',
-        'body.kids .fcard2{display:none}'
+        '.fc2-all{display:inline-flex;align-items:center;gap:6px;margin:0 0 .8em;padding:7px 12px;border:1px solid var(--line);border-radius:10px;background:var(--raised);font-size:14px}.fc2-all:hover{border-color:var(--accent)}.fc2-all svg{width:16px;height:16px}',
+        'body.kids .fcard2,body.kids .fc2-all{display:none}'
     ].join('\n');
     document.head.append(st);
 }
