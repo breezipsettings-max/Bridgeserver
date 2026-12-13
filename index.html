@@ -4341,6 +4341,7 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-13-f', d: '13 Dec 2026', t: 'Categories and a better suggestion box', items: ['Start screen: new category chips (Code, Create, Write, Learn, Life stuff) with icons. Tap one to see cards for it, tap it again to go back.', 'New starter cards for Create, Write, Learn and Life stuff. They fill the message box like the old ones.', 'Send a suggestion: pick Idea, Bug report or Something else, add a screenshot, and see a live character counter. Ctrl+Enter sends.', 'Bug reports also send your browser, screen size and app version. Never your chats.', 'On Discord, suggestions now arrive as a colored card with the type, name, time and screenshot.'] },
         { v: '2026-12-13-e', d: '13 Dec 2026', t: 'Python libraries and neural networks', items: ['Python: the AI now knows about 45 more installed libraries (dates and holidays, phone numbers, tables, JSON tools, archives and more).', 'Python: Keras, TensorFlow and PyTorch cannot run on this server. The AI no longer tries them first: it builds neural networks with scikit-learn, and a failed import now says what to use instead.', 'Python: the internet helper (import web) works again inside programs.']},
         { v: '2026-12-13-d', d: '13 Dec 2026', t: 'Python sandbox upgrade', items: ['Python: files a chat makes (or you attach) are kept for about an hour, so the next program in the same chat can open them again instead of starting from nothing.', 'Python: each result card has Show code, Re-run and (when there are several files) Download all as a ZIP.', 'Python: when the sandbox is full, you see your place in line (for example #2 of 5); up to 10 programs can wait, and each person can start 20 runs in 10 minutes.', 'Python: many more libraries (statistics, image processing, PDF reading, fuzzy matching and more).', 'Python: stronger safety checks, and normal code with simple getattr or operator methods is no longer blocked by mistake.']},
         { v: '2026-12-13-c', d: '13 Dec 2026', t: 'Groq model rotation', items: ['Groq: when one model hits its free limit, the next Groq model answers instead (gpt-oss-120b, gpt-oss-20b, Qwen), before the site moves to another provider.', 'Free limits are counted per model, so this gives more free replies from one account.'] },
@@ -5928,6 +5929,215 @@ extraSystem = function () {
             openSettings = function () { const r = _os53.apply(this, arguments); $('#set-tools').checked = prefs.toolsOn !== false; renderNotes(); return r; };
         }
     }
+}
+
+/* ----- Round 62: category chips on the start screen + a nicer suggestion window (idea / bug / other, screenshot, live counter).
+   Not an AI feature for the window. The chips only fill the message box with a prompt, like the old cards, so the AI gets them as normal messages. ----- */
+{
+    const st = document.createElement('style');
+    st.textContent = [
+        '.cat-row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}',
+        '.cat-chip{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:inherit;font:inherit;font-size:14px;font-weight:500;cursor:pointer;transition:border-color .15s,background .15s}',
+        '.cat-chip:hover{border-color:var(--accent)}',
+        '.cat-chip[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}',
+        '.cat-chip svg{width:16px;height:16px;flex:none}',
+        '.sugg.swap{animation:catIn .18s ease-out}',
+        '@keyframes catIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}',
+        '@media (prefers-reduced-motion:reduce){.sugg.swap{animation:none}}',
+        '.fb-types{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}',
+        '.fb-type{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 8px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:inherit;font:inherit;font-size:13.5px;font-weight:500;cursor:pointer}',
+        '.fb-type svg{width:22px;height:22px}',
+        '.fb-type:hover{border-color:var(--accent)}',
+        '.fb-type[aria-checked="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}',
+        '.fb-meta{display:flex;justify-content:space-between;align-items:center;gap:10px}',
+        '.fb-meta .over{color:var(--danger)}',
+        '.fb-shot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
+        '.fb-shot img{max-height:64px;max-width:120px;border-radius:8px;border:1px solid var(--line)}',
+        '.fb-bugnote{font-size:12.5px;color:var(--muted);margin:0}',
+        '.fb-body .fb-fields{display:flex;flex-direction:column;gap:10px}',
+        '@media (max-width:420px){.fb-type{font-size:12.5px;padding:10px 4px}}'
+    ].join('');
+    document.head.appendChild(st);
+}
+{
+    const CATS = [
+        { key: 'code', label: 'Code', svg: '<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>',
+          cards: () => SUGGESTIONS.slice(0, 4).concat([
+              { label: 'Make a small tool', sub: 'Describe it and get working code', prompt: 'Build me a small tool that ' }
+          ]) },
+        { key: 'create', label: 'Create', svg: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+          cards: () => [
+              { label: 'Write a short story', sub: 'Pick the idea, I write the tale', prompt: 'Write a short story about ' },
+              { label: 'Brainstorm ideas', sub: 'Lots of options, no filter', prompt: 'Brainstorm 10 creative ideas for ' },
+              { label: 'Name something', sub: 'A project, a pet, a band, a shop', prompt: 'Suggest 10 name ideas for ' },
+              { label: 'Build a world', sub: 'Characters, places and a plot hook', prompt: 'Help me build a fictional world. Ask me about the mood first, then suggest a setting, three characters and a plot hook.' }
+          ] },
+        { key: 'write', label: 'Write', svg: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+          cards: () => [
+              { label: 'Draft an email', sub: 'Say who it is for and what you need', prompt: 'Draft an email. Who it is for and what I need:\n\n' },
+              { label: 'Polish my writing', sub: 'Paste a text, get a cleaner version', prompt: 'Improve this text: fix mistakes, make it clearer, keep my voice.\n\n' },
+              { label: 'Summarize a text', sub: 'Short version of something long', prompt: 'Summarize this in five bullet points:\n\n' },
+              { label: 'Write a cover letter', sub: 'From a job post and a few facts', prompt: 'Write a cover letter. The job and my background:\n\n' }
+          ] },
+        { key: 'learn', label: 'Learn', svg: '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+          cards: () => [
+              SUGGESTIONS.find(s => s.label === 'Language practice'),
+              { label: 'Explain a topic', sub: 'Plain words, then go deeper', prompt: 'Explain this to me like I am new to it, then offer to go deeper: ' },
+              { label: 'Quiz me', sub: 'Test what you know, one question at a time', prompt: 'Quiz me on this topic, one question at a time, and tell me if I am right before the next one: ' },
+              { label: 'Make a study plan', sub: 'A schedule that fits your time', prompt: 'Make me a study plan. The topic, my deadline and the time I have each day:\n\n' }
+          ].filter(Boolean) },
+        { key: 'life', label: 'Life stuff', svg: '<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>',
+          cards: () => SUGGESTIONS.filter(s => ['Daily check-in', 'Daily brief', 'Journal with me'].includes(s.label)).concat([
+              { label: 'Plan my day', sub: 'Turn a messy list into a schedule', prompt: 'Help me plan my day. Here is what I need to do and how much time I have:\n\n' }
+          ]) }
+    ];
+    let activeCat = null;
+    const useCard = s => { input.value = s.prompt; autosize(); input.focus(); if (s.attach) $('#file').click(); if (s.web && !prefs.web) { prefs.web = true; savePrefs(); paintWeb(); } };
+    const fillGrid = (grid, list) => {
+        grid.replaceChildren();
+        list.forEach(s => {
+            const b = el('button'); b.type = 'button';
+            b.append(el('span', null, tt(s.label)), el('small', null, tt(s.sub)));
+            b.onclick = () => useCard(s);
+            grid.append(b);
+        });
+    };
+    const _emCats = emptyState;
+    emptyState = function () {
+        const wrap = _emCats();
+        if (prefs.kids) return wrap;
+        const grid = wrap.querySelector('.sugg');
+        if (!grid) return wrap;
+        const defaults = Array.from(grid.children); // the original 8 cards, kept as they are
+        const row = el('div', 'cat-row'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', tl('Categories'));
+        const chips = CATS.map(c => {
+            const b = el('button', 'cat-chip'); b.type = 'button'; b.dataset.cat = c.key;
+            b.insertAdjacentHTML('afterbegin', svgI(c.svg)); b.append(tt(c.label));
+            b.onclick = () => {
+                activeCat = activeCat === c.key ? null : c.key;
+                paint(true);
+            };
+            row.append(b);
+            return b;
+        });
+        function paint(animate) {
+            chips.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === activeCat)));
+            const cat = CATS.find(c => c.key === activeCat);
+            if (cat) fillGrid(grid, cat.cards()); else grid.replaceChildren(...defaults);
+            if (animate) { grid.classList.remove('swap'); void grid.offsetWidth; grid.classList.add('swap'); }
+        }
+        grid.before(row);
+        paint(false);
+        return wrap;
+    };
+    Object.assign(RU_X, { 'Code': 'Код', 'Create': 'Творчество', 'Write': 'Писать', 'Learn': 'Учиться', 'Life stuff': 'Жизнь', 'Categories': 'Категории' });
+}
+
+{
+    const KINDS = [
+        { v: 'idea', label: 'Idea', svg: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>', ph: 'Tell us your idea. What would you like to see?' },
+        { v: 'bug', label: 'Bug report', svg: '<path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>', ph: 'What went wrong? What did you do, and what did you expect to happen?' },
+        { v: 'other', label: 'Something else', svg: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>', ph: 'Tell us what is on your mind.' }
+    ];
+    const MIN = 5, MAX = 1000;
+    const browserInfo = () => {
+        const u = navigator.userAgent || '';
+        const b = /Edg\/([\d.]+)/.exec(u) ? 'Edge ' + RegExp.$1.split('.')[0] : /OPR\/([\d.]+)/.exec(u) ? 'Opera ' + RegExp.$1.split('.')[0] : /Firefox\/([\d.]+)/.exec(u) ? 'Firefox ' + RegExp.$1.split('.')[0] : /Chrome\/([\d.]+)/.exec(u) ? 'Chrome ' + RegExp.$1.split('.')[0] : /Version\/([\d.]+).*Safari/.exec(u) ? 'Safari ' + RegExp.$1.split('.')[0] : 'Unknown browser';
+        const os = /Windows/.test(u) ? 'Windows' : /Android/.test(u) ? 'Android' : /iPhone|iPad|iPod/.test(u) ? 'iOS' : /Mac OS X/.test(u) ? 'macOS' : /Linux/.test(u) ? 'Linux' : '';
+        return b + (os ? ' on ' + os : '');
+    };
+    const shrinkImage = file => new Promise((resolve, reject) => {
+        if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return reject(new Error('Please choose a PNG, JPG or WebP image.'));
+        if (file.size > 15 * 1024 * 1024) return reject(new Error('That image is too big (15 MB at most).'));
+        const url = URL.createObjectURL(file), im = new Image();
+        im.onload = () => {
+            const k = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+            const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+            URL.revokeObjectURL(url);
+            const d = c.toDataURL('image/jpeg', 0.82);
+            d.length > 3.5 * 1024 * 1024 ? reject(new Error('That image is still too big. Try a smaller one.')) : resolve(d);
+        };
+        im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image.')); };
+        im.src = url;
+    });
+    async function sendSuggestion2(o) {
+        const text = String(o.text || '').trim();
+        if (text.length < MIN) return { ok: false, msg: 'Please write a few more words.' };
+        if (Date.now() - (prefs.fbAt || 0) < 30000) return { ok: false, msg: 'Please wait a moment before sending another one.' };
+        const body = { kind: o.kind, text: text.slice(0, MAX), contact: String(o.contact || '').trim().slice(0, 80), website: o.trap || '' };
+        if (o.shot) body.shot = o.shot;
+        if (o.kind === 'bug') {
+            let ver = ''; try { ver = (await (await fetch('/api/version')).json()).version || ''; } catch (e) { /* offline */ }
+            body.meta = { browser: browserInfo(), screen: innerWidth + 'x' + innerHeight, theme: document.documentElement.getAttribute('data-theme') || 'system', version: String(ver).slice(0, 40) };
+        }
+        try {
+            const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            if (r.ok) { prefs.fbAt = Date.now(); savePrefs(); return { ok: true }; }
+            let m = ''; try { m = (await r.json()).error || ''; } catch (e) { /* not JSON */ }
+            return { ok: false, msg: m || (r.status === 429 ? 'You sent a few already. Please try again later.' : 'Could not send it right now. Please try again later.') };
+        } catch (e) { return { ok: false, msg: 'No connection. Your text is still here, try again.' }; }
+    }
+    renderSuggest = function () {
+        const body = $('#suggest-body'); body.replaceChildren();
+        let kind = 'idea', shot = '';
+        const fields = el('div', 'fb-fields');
+        const types = el('div', 'fb-types'); types.setAttribute('role', 'radiogroup'); types.setAttribute('aria-label', tl('Type'));
+        const tx = el('textarea'); tx.maxLength = MAX; tx.placeholder = tl(KINDS[0].ph);
+        const count = el('small', 'proj-sub', '0 / ' + MAX), hint = el('small', 'proj-sub', tl('At least 5 characters'));
+        const meta = el('div', 'fb-meta'); meta.append(hint, count);
+        const btns = KINDS.map(k => {
+            const b = el('button', 'fb-type'); b.type = 'button'; b.setAttribute('role', 'radio');
+            b.insertAdjacentHTML('afterbegin', svgI(k.svg)); b.append(tl(k.label));
+            b.onclick = () => pick(k.v);
+            types.append(b); return b;
+        });
+        const bugNote = el('p', 'fb-bugnote', tl('For bug reports we also send your browser, screen size and app version. Nothing from your chats.')); bugNote.hidden = true;
+        function pick(v) {
+            kind = v; const k = KINDS.find(x => x.v === v);
+            btns.forEach((b, i) => b.setAttribute('aria-checked', String(KINDS[i].v === v)));
+            tx.placeholder = tl(k.ph); bugNote.hidden = v !== 'bug';
+        }
+        // screenshot (optional)
+        const shotRow = el('div', 'fb-shot'), pickBtn = el('button', 'btn', tl('Add a screenshot')), rm = el('button', 'btn', tl('Remove')), thumb = el('img'), fileIn = el('input');
+        pickBtn.type = rm.type = 'button'; fileIn.type = 'file'; fileIn.accept = 'image/png,image/jpeg,image/webp'; fileIn.hidden = true; rm.hidden = true; thumb.hidden = true; thumb.alt = '';
+        const status = el('div', 'fb-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+        pickBtn.insertAdjacentHTML('afterbegin', svgI('<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>') + ' ');
+        pickBtn.onclick = () => fileIn.click();
+        fileIn.onchange = async () => {
+            const f = fileIn.files && fileIn.files[0]; if (!f) return;
+            try { shot = await shrinkImage(f); thumb.src = shot; thumb.hidden = false; rm.hidden = false; status.className = 'fb-status'; status.textContent = ''; }
+            catch (e) { shot = ''; status.className = 'fb-status err'; status.textContent = tl(e.message); }
+            fileIn.value = '';
+        };
+        rm.onclick = () => { shot = ''; thumb.hidden = true; rm.hidden = true; thumb.removeAttribute('src'); };
+        shotRow.append(pickBtn, thumb, rm, fileIn);
+        const who = el('input'); who.maxLength = 80; who.placeholder = tl('Your name or how to reach you (optional)'); who.autocomplete = 'off';
+        const trap = el('input', 'fb-trap'); trap.tabIndex = -1; trap.autocomplete = 'off'; trap.setAttribute('aria-hidden', 'true'); trap.name = 'website';
+        const row = el('div', 'proj-row-act'), send = el('button', 'btn primary', tl('Send')), no = el('button', 'btn', tl('Cancel')); send.type = no.type = 'button';
+        const sync = () => {
+            const n = tx.value.trim().length;
+            count.textContent = tx.value.length + ' / ' + MAX;
+            count.classList.toggle('over', tx.value.length >= MAX);
+            send.disabled = n < MIN; hint.style.visibility = n < MIN ? 'visible' : 'hidden';
+        };
+        tx.addEventListener('input', sync);
+        tx.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !send.disabled) send.click(); });
+        no.onclick = () => sugDlg.close();
+        send.onclick = async () => {
+            send.disabled = true; no.disabled = true; send.textContent = tl('Sending…'); status.className = 'fb-status'; status.textContent = '';
+            const r = await sendSuggestion2({ kind, text: tx.value, contact: who.value, trap: trap.value, shot });
+            no.disabled = false; send.textContent = tl('Send'); sync();
+            if (r.ok) { sugDlg.close(); toast('Thank you! Your suggestion was sent.', 3500); }
+            else { status.className = 'fb-status err'; status.textContent = tl(r.msg); }
+        };
+        row.append(send, no);
+        fields.append(types, tx, meta, bugNote, shotRow, who, trap, status, row);
+        body.append(el('p', 'proj-intro', tl('Got an idea or found a bug? It goes straight to the site owner on Discord. Your chats and files are not attached. Please do not write passwords or private details.')), fields);
+        pick('idea'); sync();
+        setTimeout(() => tx.focus(), 50);
+    };
+    Object.assign(RU_X, { 'Add a screenshot': 'Добавить скриншот', 'Remove': 'Убрать', 'Send': 'Отправить', 'Cancel': 'Отмена', 'At least 5 characters': 'Минимум 5 символов' });
 }
 
 /* ---------- boot ---------- */
