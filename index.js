@@ -172,7 +172,7 @@ async function streamKilo(messages, system, signal, onDelta, onThought) {
     }
 }
 
-async function runCloudflare(messages, system, signal, onDelta, onThought, modelOverride = '') {
+async function runCloudflare(messages, system, signal, onDelta, onThought, modelOverride = '', maxTokens = MAX_TOKENS) {
     const accounts = getAccounts();
     if (!accounts.length) throw new UserError('Cloudflare is not configured on the server.');
     rollNeurons();
@@ -180,7 +180,7 @@ async function runCloudflare(messages, system, signal, onDelta, onThought, model
 
     const anyImages = messages.some(m => m.images?.length);
     const model = anyImages ? CF_VISION_MODEL : (/^@(cf|hf)\/[\w.\/-]+$/.test(modelOverride) ? modelOverride : CF_MODEL);
-    const body = JSON.stringify({ messages: toOpenAI(system, messages, anyImages), max_tokens: MAX_TOKENS, stream: true });
+    const body = JSON.stringify({ messages: toOpenAI(system, messages, anyImages), max_tokens: maxTokens, stream: true });
     let lastErr = null;
 
     for (const acc of accounts) {
@@ -232,7 +232,7 @@ async function runCloudflare(messages, system, signal, onDelta, onThought, model
             }
             const errText = JSON.stringify(data.errors || data);
             if (/5021|context window/i.test(errText)) {
-                throw new UserError('That conversation is too long for this model. Shorten it or start a new chat.');
+                throw Object.assign(new Error('the chat is longer than this model can read'), { tooLarge: true });   // runFitted trims it and tries again
             }
             const daily = /4006|daily free allocation/i.test(errText);
             if (r.status === 429 || daily) {
@@ -243,7 +243,7 @@ async function runCloudflare(messages, system, signal, onDelta, onThought, model
             // other errors (deprecated/unknown model, bad request) are config problems, not account problems: no cooldown
             lastErr = new Error(errText.slice(0, 200));
         } catch (e) {
-            if (e instanceof UserError || signal.aborted) throw e;
+            if (e instanceof UserError || e.tooLarge || signal.aborted) throw e;
             if (!/empty reply/.test(e.message)) cooldowns[acc.index] = Date.now() + 2 * 60 * 1000;
             lastErr = e;
         }
@@ -347,6 +347,12 @@ function freeFailure(p, e) {   // turns a provider error into a plain sentence (
         freeRest[rk] = { until: Date.now() + secs * 1000, n };
         return new Error(`the model is busy right now (many people are using it). It rests ${secs} s`);
     }
+    if (st === 413 || ((st === 400 || st === 422) && /too (large|long|big)|context (length|window)|maximum (context|number of tokens)|exceeds? the (maximum|max)|reduce the length/i.test(raw))) {
+        // The chat is bigger than this model's size limit (on Groq's free tier that limit is tokens per minute). That is not a used-up quota, so no resting: runFitted trims the chat and tries again.
+        const er = new Error('the chat is too big for its free size limit'), lm = /limit\D{0,12}(\d{3,7})\D{1,60}requested\D{0,12}(\d{3,7})/i.exec(raw);
+        er.tooLarge = true; if (lm) { er.limit = Number(lm[1]); er.requested = Number(lm[2]); }
+        return er;
+    }
     if (st === 401 || st === 403) { const er = new Error('the API key was refused. Check the key on Render'); er.keyRefused = true; return er; }
     if (st === 404) { freeRest[rk] = { until: Date.now() + 10 * 60000, n: 1 }; return new Error('that model was not found. Check the model name'); }
     if (st >= 500) return new Error('the provider has a problem right now');
@@ -361,7 +367,7 @@ async function streamFreeCall(p, messages, system, signal, onDelta, onThought) {
     let timer = setTimeout(() => ctl.abort(), FREE_FIRST_TOKEN_MS);
     const gotData = () => { if (timer) { clearTimeout(timer); timer = null; } };
     try {
-        const stream = await p.client.chat.completions.create({ model: p.modelName, messages: toOpenAI(system, messages, vision), max_tokens: MAX_TOKENS, stream: true }, { signal: ctl.signal });
+        const stream = await p.client.chat.completions.create({ model: p.modelName, messages: toOpenAI(system, messages, vision), max_tokens: p.maxTokens || MAX_TOKENS, stream: true }, { signal: ctl.signal });
         for await (const chunk of stream) {
             const d = chunk.choices?.[0]?.delta;
             if (!d) continue;
@@ -417,6 +423,67 @@ async function streamFree(p, messages, system, signal, onDelta, onThought) {
         }
     }
     throw lastErr;
+}
+
+// ---------- Round 64: fit the chat to what each provider can take ----------
+// The site used to send the same history (up to 100000 characters) to every provider. Free tiers have very different size limits (Groq's free plan counts
+// tokens per minute, Cloudflare models have a fixed context window), so long chats failed with "413 Request too large" or "too long for this model".
+// Now every provider gets a history that fits ITS limit. Older messages are shortened first, then dropped, and the newest message always stays.
+// If a provider still says "too large", the history is cut smaller and the SAME provider is tried again (the size that worked is remembered for an hour),
+// and only then does the reply move on to the next provider.
+// Optional Render variables per provider: GROQ_HISTORY_CHARS, GROQ_MAX_TOKENS, CF_HISTORY_CHARS, CEREBRAS_HISTORY_CHARS, GEMINI_HISTORY_CHARS, ...
+const FIT_DEFAULT_CHARS = { groq: 12000, cerebras: 24000, cloudflare: 40000 };   // characters of history; about 3 characters is 1 token
+const FIT_DEFAULT_TOKENS = { groq: 3000 };                                       // Groq counts the reply size too, so it gets a smaller room for the reply
+const fitLearned = {};                                                           // provider id -> { chars, maxTokens, until }
+const FIT_REMEMBER_MS = 60 * 60000;
+const FIT_NOTE = "\n\nNote: the oldest messages of this chat were left out so it fits the model's size limit. If the user mentions something you cannot see, say so briefly and ask them to repeat it.";
+function fitLimits(name) {
+    const pre = name === 'cloudflare' ? 'CF' : name.toUpperCase(), env = k => Number(process.env[pre + k]) || 0;
+    const L = fitLearned[name] && fitLearned[name].until > Date.now() ? fitLearned[name] : null;
+    return {
+        chars: Math.min(env('_HISTORY_CHARS') || FIT_DEFAULT_CHARS[name] || HISTORY_BUDGET, L ? L.chars : Infinity),
+        maxTokens: Math.min(env('_MAX_TOKENS') || FIT_DEFAULT_TOKENS[name] || MAX_TOKENS, L ? L.maxTokens : Infinity)
+    };
+}
+const cutMid = (s, n) => s.length <= n ? s : s.slice(0, Math.round(n * 0.6)) + `\n…[${s.length - n} characters left out]…\n` + s.slice(-Math.round(n * 0.4));
+function fitHistory(messages, maxChars) {
+    if (messages.reduce((n, m) => n + m.content.length, 0) <= maxChars) return { messages, trimmed: false };
+    const older = Math.max(1200, Math.floor(maxChars / 6));   // an older message may keep this much; the newest may use most of the room
+    let left = maxChars;
+    const kept = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+        const newest = i === messages.length - 1;
+        if (!newest && left < 300) break;
+        const content = cutMid(messages[i].content, Math.max(300, Math.min(newest ? Math.floor(maxChars * 0.7) : older, left)));
+        left -= content.length;
+        kept.unshift({ ...messages[i], content });
+    }
+    while (kept.length > 1 && kept[0].role !== 'user') kept.shift();
+    return { messages: kept, trimmed: true };
+}
+const isTooLarge = e => !!e && (e.tooLarge === true || Number(e.status) === 413);
+// run(messages, maxTokens, system) makes the real call. o.started() says whether text already went to the visitor (then nothing can be retried); o.onTrim() is told once when history was left out.
+async function runFitted(name, messages, system, signal, run, o = {}) {
+    let lim = fitLimits(name), told = false;
+    for (let attempt = 0; ; attempt++) {
+        const fit = fitHistory(messages, lim.chars), sent = fit.messages.reduce((n, m) => n + m.content.length, 0);
+        if (fit.trimmed && !told) { told = true; if (o.onTrim) o.onTrim(); }
+        try { return await run(fit.messages, lim.maxTokens, fit.trimmed ? system + FIT_NOTE : system); }
+        catch (e) {
+            if (!isTooLarge(e) || signal.aborted || (o.started && o.started())) throw e;
+            if (attempt >= 2) throw new UserError(`${labelOf(name)} cannot take a chat this long, even after trimming it. Start a new chat or shorten the last message.`);
+            let chars = Math.floor(sent * 0.6), maxTokens = lim.maxTokens;   // no numbers from the provider: cut 40%
+            if (e.limit && e.requested) {                                    // "Limit 8000, Requested 14201": scale the history by the provider's own token count (it includes the reply room)
+                if (maxTokens > e.limit * 0.4) maxTokens = Math.max(512, Math.floor(e.limit * 0.35));
+                const inputTokens = Math.max(1, e.requested - lim.maxTokens), allowed = e.limit * 0.85 - maxTokens;   // 15% margin
+                chars = allowed > 0 ? Math.floor(sent * allowed / inputTokens) : 2000;
+            }
+            chars = Math.max(2000, Math.min(chars, sent - 500));
+            fitLearned[name] = { chars, maxTokens, until: Date.now() + FIT_REMEMBER_MS };
+            lim = { chars, maxTokens };
+            console.warn(`[${name}] chat too large (${sent} characters sent); trying again with ${chars} characters and ${maxTokens} reply tokens`);
+        }
+    }
 }
 
 // ---------- App ----------
@@ -663,9 +730,11 @@ app.post('/api/chat', async (req, res) => {
         for (let i = 0; i < candidates.length; i++) {
             const name = candidates[i];
             try {
-                if (name === 'kilo') await streamKilo(messages, system, ac.signal, onDelta, onThought);
-                else if (FREE[name]) await streamFree(name === provider && modelPick ? { ...FREE[name], modelName: modelPick } : FREE[name], messages, system, ac.signal, onDelta, onThought);
-                else await runCloudflare(messages, system, ac.signal, onDelta, onThought, name === provider ? modelPick : '');
+                await runFitted(name, messages, system, ac.signal, (msgs, maxTokens, sys) => {
+                    if (name === 'kilo') return streamKilo(msgs, sys, ac.signal, onDelta, onThought);
+                    if (FREE[name]) return streamFree({ ...(name === provider && modelPick ? { ...FREE[name], modelName: modelPick } : FREE[name]), maxTokens }, msgs, sys, ac.signal, onDelta, onThought);
+                    return runCloudflare(msgs, sys, ac.signal, onDelta, onThought, name === provider ? modelPick : '', maxTokens);
+                }, { started: () => emitted, onTrim: () => { if (!side) send({ notice: `This chat is long, so the oldest messages were left out to fit ${labelOf(name)}.` }); } });
                 lastErr = null;
                 break;
             } catch (e) {
@@ -774,9 +843,11 @@ app.post('/v1/chat/completions', v1Guard, async (req, res) => {
         for (let i = 0; i < candidates.length; i++) {
             const name = candidates[i]; cur = name;
             try {
-                if (name === 'kilo') await streamKilo(messages, system, ac.signal, onDelta, noThought);
-                else if (FREE[name]) await streamFree(FREE[name], messages, system, ac.signal, onDelta, noThought);
-                else await runCloudflare(messages, system, ac.signal, onDelta, noThought);
+                await runFitted(name, messages, system, ac.signal, (msgs, maxTokens, sys) => {
+                    if (name === 'kilo') return streamKilo(msgs, sys, ac.signal, onDelta, noThought);
+                    if (FREE[name]) return streamFree({ ...FREE[name], maxTokens }, msgs, sys, ac.signal, onDelta, noThought);
+                    return runCloudflare(msgs, sys, ac.signal, onDelta, noThought, '', maxTokens);
+                }, { started: () => !!full });
                 lastErr = null; break;
             } catch (e) {
                 lastErr = e;
@@ -842,9 +913,11 @@ async function discordAnswer(history, signal) {
     for (const name of candidates) {
         let full = ''; const onDelta = t => { full += t; }, noThought = () => {};
         try {
-            if (name === 'kilo') await streamKilo(messages, system, signal, onDelta, noThought);
-            else if (FREE[name]) await streamFree(FREE[name], messages, system, signal, onDelta, noThought);
-            else await runCloudflare(messages, system, signal, onDelta, noThought);
+            await runFitted(name, messages, system, signal, (msgs, maxTokens, sys) => {
+                if (name === 'kilo') return streamKilo(msgs, sys, signal, onDelta, noThought);
+                if (FREE[name]) return streamFree({ ...FREE[name], maxTokens }, msgs, sys, signal, onDelta, noThought);
+                return runCloudflare(msgs, sys, signal, onDelta, noThought, '', maxTokens);
+            }, { started: () => !!full });
             if (full.trim()) return full.trim();
             lastErr = new Error('The model sent back an empty reply.');
         } catch (e) { lastErr = e; if (signal.aborted) break; console.warn(`[discord:${name}] failed: ${e.message}`); }
