@@ -2499,12 +2499,12 @@ addFile = async function (f) {
 };
 
 /* ---- Round 71: program files (dll exe so dylib ...) are attached as bytes for the sandbox; the AI reads them with binlab ---- */
-const BIN_EXT = /\.(dll|exe|so|dylib|sys|ocx|pyd|winmd|cpl|scr|drv|efi|o|elf|bin)$/i, BIN_MAX = 3 * 1024 * 1024;
+const BIN_EXT = /\.(dll|exe|so|dylib|sys|ocx|pyd|winmd|cpl|scr|drv|efi|o|elf|bin)$/i, BIN_MAX = 5 * 1024 * 1024;
 const _afBin = addFile;
 addFile = async function (f) {
     const name = f.name || 'file';
     if (!BIN_EXT.test(name)) return _afBin(f);
-    if (f.size > BIN_MAX) throw new Error('too large for the sandbox (limit 3 MB)');
+    if (f.size > BIN_MAX) throw new Error('too large for the sandbox (limit 5 MB)');
     const u = new Uint8Array(await f.arrayBuffer()); let bin = '';
     for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode.apply(null, u.subarray(i, i + 32768));
     const safe = name.replace(/[^\w.\- ]/g, '_').slice(0, 80);
@@ -4424,8 +4424,9 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-15-d', d: '15 Dec 2026', t: 'Memory view for long chats', items: ['Chat menu (three dots) > Memory shows what the AI remembers from the old part of a long chat, and has a Reset memory button.', 'A red dot on the three dots means the last memory update failed. It tries again with your next message.', 'Program files can now be up to 5 MB.'] },
         { v: '2026-12-15-b', d: '15 Dec 2026', t: 'Memory for very long chats', items: ['Very long chats: the oldest messages are now folded into a short running summary instead of being forgotten, so the AI keeps names, facts and decisions from far back. It is written in the background by a free model, so it can miss details.'] },
-        { v: '2026-12-15-c', d: '15 Dec 2026', t: 'Program files in the sandbox', items: ['Attach .dll, .exe, .so, .dylib and similar program files (up to 3 MB). The AI can open them in the sandbox and show header, strings, imports, exports, machine code and, for .NET files, types and IL. Files are only read, never run.'] },
+        { v: '2026-12-15-c', d: '15 Dec 2026', t: 'Program files in the sandbox', items: ['Attach .dll, .exe, .so, .dylib and similar program files (up to 5 MB). The AI can open them in the sandbox and show header, strings, imports, exports, machine code and, for .NET files, types and IL. Files are only read, never run.'] },
         { v: '2026-12-15-a', d: '15 Dec 2026', t: 'More languages and bigger storage', items: ['Sandbox: besides Python it can now run JavaScript, TypeScript, Bash, C, C++, Java, Perl, Go, Ruby, PHP and SQL, as far as the sandbox server has them. Those blocks get a Run button.', 'The AI can run them itself with a block that starts with the language and the word run.', 'These languages run locked down, with no internet.', 'Chats and settings are now saved in IndexedDB, so there is much more room. Your old data moves over by itself.'] },
         { v: '2026-12-13-l', d: '13 Dec 2026', t: 'Less crowded on a phone', items: ['Phone top bar: the extra buttons (activity, files, share, side panel, incognito, search, ping) fold behind one arrow button that opens a list.', 'Phone message box: Web, Think and the model name fold behind one arrow button. It shows a dot while Web or Think is on.', 'Phone: the buttons under a reply wrap onto a second line instead of being cut off.'] },
         { v: '2026-12-13-k', d: '13 Dec 2026', t: 'Chat files', items: ['Top bar: a Files button (page icon) lists everything in the chat: the files the AI wrote (Artifacts, with Download all) and the files you attached (Content).', 'Top bar: a Show side panel / Hide side panel button. Both buttons only appear when the chat has files, yours or the AI\'s.'] },
@@ -4646,9 +4647,31 @@ Object.assign(RU_X, { 'Microphone settings': 'Настройки микрофо�
         if (hint) r.append(el('small', null, hint));
         r.onclick = fn; return r;
     }
+    const HIST = svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>');
+    function place() {
+        if (!pop) return; const r = btn.getBoundingClientRect(), w = Math.min(view === 'mem' ? 340 : 250, innerWidth - 16);
+        pop.style.width = w + 'px'; pop.style.top = (r.bottom + 6) + 'px'; pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
+    }
+    // Memory view: what the AI remembers from the old part of a long chat (the Round 70 summary), with a reset
+    function drawMem(c) {
+        const m = window.cseMem, i = m ? m.info(c) : { state: 'short', text: '', n: 0, total: 0, ts: 0 };
+        pop.append(row('', '\u2039  Memory', '', '', () => { view = 'main'; draw(); }), el('div', 'cm-sep'));
+        const S = {
+            short: 'This chat is still short, so the AI gets all of it. Memory starts when the chat gets long.',
+            waiting: 'This chat is long. The oldest part will be folded into a summary in the background after your next message.',
+            working: 'The summary is being updated now. Open this menu again in a moment.',
+            failed: 'The last memory update did not work (free models fail sometimes). It tries again with your next message.' + (i.text ? ' The AI keeps using the last summary.' : ''),
+            ok: 'The oldest ' + i.n + ' of ' + i.total + ' messages are folded into this summary, so the AI keeps names, facts and decisions from far back. Updated ' + new Date(i.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + '.'
+        };
+        pop.append(el('div', 'cm-note' + (i.state === 'failed' ? ' bad' : ''), tt(S[i.state] || S.short)));
+        if (i.text) { const box = el('div', 'cm-mem'); box.textContent = i.text; pop.append(box, el('div', 'cm-note', tt('Written by a free model, so it can miss or blur details.'))); }
+        if (m && (i.text || i.state === 'failed')) pop.append(el('div', 'cm-sep'), row(icon('trash'), 'Reset memory', '', 'danger', () => { m.reset(c); toast('Memory reset. It is rebuilt as you keep chatting.', 2500); draw(); }));
+        place();
+    }
     function draw() {
         const c = target(); if (!c) { close(); return; }
         pop.replaceChildren();
+        if (view === 'mem') { drawMem(c); return; }
         if (view === 'proj') {
             pop.append(row('', '\u2039  Add to project', '', '', () => { view = 'main'; draw(); }), el('div', 'cm-sep'));
             const list = el('div', 'cm-list');
@@ -4662,10 +4685,12 @@ Object.assign(RU_X, { 'Microphone settings': 'Настройки микрофо�
             row(icon('pencil'), 'Rename', 'R', '', () => { close(); act.rename(c); }),
             row(FOLDER, 'Add to project', '\u203a', '', () => { view = 'proj'; draw(); }),
             row(SHARE, 'Share chat', '', '', () => { close(); shareBtn.click(); }),
+            ...(window.cseMem ? [row(HIST, 'Memory', window.cseMem.info(c).state === 'failed' ? '! \u203a' : '\u203a', '', () => { view = 'mem'; draw(); })] : []),
             row(icon('archive'), c.archived ? 'Restore' : 'Archive', 'A', '', () => { close(); act.archive(c); }),
             el('div', 'cm-sep'),
             row(icon('trash'), 'Delete', 'Backspace', 'danger', () => { close(); deleteChat(c.id); })
         );
+        place();
     }
     function open() {
         if (pop) { close(); return; }
@@ -5282,7 +5307,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         throw last || new Error('no summary');
     }
     async function advance(chat) {
-        if (chat._sumBusy) return; chat._sumBusy = true;
+        if (live.has(chat)) return; live.add(chat); delete chat._sumBusy;
         try {
             for (let step = 0; step < STEPS_MAX; step++) {
                 const ms = chat.messages;
@@ -5294,14 +5319,38 @@ let noteOutputs = function (c, files) {                     // remember the name
                 while (e < k && ms[e].role !== 'user') e++;             // end on a boundary: the next message is a question
                 const part = ms.slice(n, e).map(m => label(m) + ': ' + (txt(m).length > 1500 ? txt(m).slice(0, 1000) + ' [...] ' + txt(m).slice(-400) : txt(m))).join('\n');
                 const prompt = 'You keep the long-term memory of a chat. Update the summary below by folding in the NEW MESSAGES. Keep names, facts, numbers, decisions, the user\'s preferences and goals, open tasks, and file or code names. Drop greetings and small talk. Write plain text in the language of the chat, at most 2000 characters. Reply with ONLY the new summary.\n\nCURRENT SUMMARY:\n' + (chat.sum ? chat.sum.text : '(none yet)') + '\n\nNEW MESSAGES:\n' + part;
-                const before = sig(ms.slice(0, e)), out = (await ask(prompt)).slice(0, SUM_MAX);
-                if (chat.messages !== ms || sig(ms.slice(0, e)) !== before) return;   // the chat changed while we waited
-                chat.sum = { n: e, text: out, sig: before, ts: Date.now() };
+                const gen = gens.get(chat) | 0, before = sig(ms.slice(0, e)), out = (await ask(prompt)).slice(0, SUM_MAX);
+                if (chat.messages !== ms || sig(ms.slice(0, e)) !== before || (gens.get(chat) | 0) !== gen) return;   // the chat changed (or the memory was reset) while we waited
+                chat.sum = { n: e, text: out, sig: before, ts: Date.now() }; errs.delete(chat.id);
                 try { saveChats(); } catch (er) { /* the summary is only a help */ }
             }
-        } catch (er) { /* free providers fail sometimes: try again with the next send */ }
-        finally { chat._sumBusy = false; }
+        } catch (er) { errs.set(chat.id, Date.now()); /* free providers fail sometimes: try again with the next send; the Memory menu and a red dot tell the person */ }
+        finally { live.delete(chat); paint(); }
     }
+    // state that must never be saved with the chat (an old save could otherwise leave a chat 'busy' for ever)
+    const live = new Set(), gens = new WeakMap(), errs = new Map();   // chats being summarized now; reset counters; chat id -> time of the last failed update
+    function paint() {
+        try { const b = document.getElementById('chat-menu-btn'), c = typeof activeChat === 'function' ? activeChat() : null; if (b) b.classList.toggle('mem-warn', !!(c && errs.has(c.id))); } catch (er) { /* cosmetic */ }
+    }
+    // for the chat menu (three dots > Memory): what the AI remembers, and a reset
+    window.cseMem = {
+        info(chat) {
+            const ms = (chat && chat.messages) || [], ok = good(chat);
+            return { total: ms.length, n: ok ? chat.sum.n : 0, text: ok ? chat.sum.text : '', ts: ok ? chat.sum.ts : 0,
+                state: live.has(chat) ? 'working' : errs.has(chat && chat.id) ? 'failed' : ok ? 'ok' : (tailStart(ms) >= STEP_MIN ? 'waiting' : 'short') };
+        },
+        reset(chat) {
+            if (!chat) return; gens.set(chat, (gens.get(chat) | 0) + 1);
+            delete chat.sum; errs.delete(chat.id);
+            try { saveChats(); } catch (er) { /* the summary is only a help */ }
+            paint();
+        }
+    };
+    const _rt70 = renderThread; renderThread = function () { const r = _rt70.apply(this, arguments); paint(); return r; };
+    { const st70 = document.createElement('style');
+      st70.textContent = '.cm-note.bad{color:var(--danger)}.cm-mem{margin:2px 6px 4px;padding:8px 10px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--raised);font-size:13px;line-height:1.45;white-space:pre-wrap;user-select:text}'
+        + '#chat-menu-btn{position:relative}#chat-menu-btn.mem-warn::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--danger);box-shadow:0 0 0 2px var(--surface)}';
+      document.head.appendChild(st70); }
     const _bw70 = buildWire;
     buildWire = function (chat) {
         let w;
@@ -5310,7 +5359,7 @@ let noteOutputs = function (c, files) {                     // remember the name
             while (w.length && w[0].role !== 'user') w.shift();
             w = [{ role: 'user', content: SUM_MARK + ' (' + chat.sum.n + ' older messages). Use it as background; the newest messages follow.]\n' + chat.sum.text }, { role: 'assistant', content: 'Understood.' }, ...w];
         } else w = _bw70.apply(this, arguments);
-        if (chat && Array.isArray(chat.messages) && chat.messages.length >= STEP_MIN + 10 && !chat._sumBusy) setTimeout(() => advance(chat), 0);   // in the background: sending never waits for it
+        if (chat && Array.isArray(chat.messages) && chat.messages.length >= STEP_MIN + 10 && !live.has(chat)) setTimeout(() => advance(chat), 0);   // in the background: sending never waits for it
         return w;
     };
 }
