@@ -1101,7 +1101,7 @@ function sbPrepare(req, res) {
     let inputs = [], inBytes = 0;
     if (Array.isArray(req.body.inputs)) for (const f of req.body.inputs.slice(0, 6)) {
         if (!f || typeof f.name !== 'string' || typeof f.b64 !== 'string') continue;
-        inBytes += f.b64.length; if (inBytes > 6 * 1024 * 1024) break;
+        inBytes += f.b64.length; if (inBytes > 8 * 1024 * 1024) break;
         inputs.push({ name: f.name.replace(/[^\w.\- ]/g, '_').slice(0, 80), b64: f.b64 });
     }
     const today = new Date().toISOString().slice(0, 10);
