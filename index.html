@@ -28,7 +28,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Geist+Mono:wght@400;500&display=swap">
 <script>
 try {
-    const t = (JSON.parse(localStorage.getItem('cse.prefs.v2') || '{}').theme) || 'auto';
+    const t = localStorage.getItem('cse.theme') || (JSON.parse(localStorage.getItem('cse.prefs.v2') || '{}').theme) || 'auto';
     document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
 } catch (e) { document.documentElement.dataset.theme = 'dark'; }
 </script>
@@ -633,7 +633,57 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
+/* IndexedDB storage for chats and settings. localStorage is only the fallback, and old data is moved over on first start. */
 (() => {
+    const KEYS = ['cse.chats.v2', 'cse.prefs.v2'], cache = {};
+    let db = null;
+    const ls = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const lsDel = k => { try { localStorage.removeItem(k); } catch (e) {} };
+    const tx = (mode, fn) => new Promise((res, rej) => {
+        const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+        t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error);
+    });
+    window.cseStore = {
+        get: k => (k in cache ? cache[k] : null),
+        set(k, v) { // without IndexedDB this throws when storage is full, as before
+            if (!db) localStorage.setItem(k, v);
+            else tx('readwrite', s => s.put(v, k)).then(() => lsDel(k), () => { try { localStorage.setItem(k, v); } catch (e) { console.warn('Could not save', k, e); } });
+            cache[k] = v;
+        },
+        remove(k) { delete cache[k]; lsDel(k); if (db) tx('readwrite', s => s.delete(k)).catch(e => console.warn(e)); }
+    };
+    // A localStorage copy left by the fallback is merged with the database copy, so nothing is lost.
+    const merge = (k, a, b) => {
+        if (a == null) return b;
+        if (b == null || k !== 'cse.chats.v2') return a;
+        try {
+            const m = new Map(JSON.parse(b).map(c => [c.id, c]));
+            JSON.parse(a).forEach(c => { if (!m.has(c.id) || (c.updated || 0) >= (m.get(c.id).updated || 0)) m.set(c.id, c); });
+            return JSON.stringify([...m.values()]);
+        } catch (e) { return a; }
+    };
+    window.cseReady = (async () => {
+        try {
+            db = await new Promise((res, rej) => {
+                const r = indexedDB.open('cse', 1);
+                r.onupgradeneeded = () => r.result.createObjectStore('kv');
+                r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+                setTimeout(() => rej(new Error('IndexedDB timeout')), 4000);
+            });
+        } catch (e) { db = null; }
+        for (const k of KEYS) {
+            let saved = null;
+            if (db) try { saved = await tx('readonly', s => s.get(k)); } catch (e) { db = null; }
+            const old = ls(k), v = merge(k, old, saved == null ? null : saved);
+            if (v == null) continue;
+            cache[k] = v;
+            if (db && old != null) try { await tx('readwrite', s => s.put(v, k)); lsDel(k); } catch (e) { /* keep the old copy */ }
+        }
+    })();
+})();
+</script>
+<script>
+window.cseReady.then(() => {
 'use strict';
 
 /* ---------- helpers ---------- */
@@ -708,7 +758,7 @@ function dropGone(o) { // Puter and BazaarLink were removed: a visitor who had p
 }
 function loadPrefs() {
     try {
-        const p = JSON.parse(localStorage.getItem(PREF_KEY));
+        const p = JSON.parse(cseStore.get(PREF_KEY));
         if (p) return dropGone({ ...defaults, ...p });
         const o = JSON.parse(localStorage.getItem('cluster_preferences'));
         if (o) return { ...defaults, persist: o.persistence ?? true, autoscroll: o.autoscroll ?? true, usage: o.telemetry ?? true, provider: o.provider || defaults.provider };
@@ -716,13 +766,13 @@ function loadPrefs() {
     return { ...defaults };
 }
 let prefs = loadPrefs();
-const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } };
+const savePrefs = () => { try { cseStore.set(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } };
 if (!prefs.v5) { prefs.font = 'sans'; prefs.width = 'wide'; prefs.v5 = 1; savePrefs(); }
 
 function loadChats() {
     if (!prefs.persist) return [];
     try {
-        const c = JSON.parse(localStorage.getItem(CHAT_KEY));
+        const c = JSON.parse(cseStore.get(CHAT_KEY));
         if (Array.isArray(c)) return c;
     } catch (e) { /* fall through */ }
     try { // migrate chats from the first version of the site
@@ -750,7 +800,7 @@ function saveChats() {
         if (!prefs.persist) return;
         for (let i = 0; i < 8; i++) {
             try {
-                localStorage.setItem(CHAT_KEY, JSON.stringify(chats.filter(c => !c.incognito)));
+                cseStore.set(CHAT_KEY, JSON.stringify(chats.filter(c => !c.incognito)));
                 localStorage.setItem(ACTIVE_KEY, (activeChat()?.incognito ? '' : activeId) || '');
                 return;
             } catch (e) {
@@ -768,7 +818,7 @@ const activeChat = () => chats.find(c => c.id === activeId);
 
 /* ---------- theme ---------- */
 const mq = matchMedia('(prefers-color-scheme: dark)');
-function applyTheme() { document.documentElement.dataset.theme = prefs.theme === 'auto' ? (mq.matches ? 'dark' : 'light') : prefs.theme; }
+function applyTheme() { try { localStorage.setItem('cse.theme', prefs.theme || 'auto'); } catch (e) {} document.documentElement.dataset.theme = prefs.theme === 'auto' ? (mq.matches ? 'dark' : 'light') : prefs.theme; }
 mq.addEventListener('change', applyTheme);
 
 /* ---------- elements ---------- */
@@ -1565,7 +1615,7 @@ function readSettings() {
     prefs.usage = $('#set-usage').checked;
     savePrefs(); applyTheme(); refreshChip(); refreshNotice(); updateUsage();
     if (prefs.persist && !wasPersist) saveChats();
-    if (!prefs.persist && wasPersist) { localStorage.removeItem(CHAT_KEY); localStorage.removeItem(ACTIVE_KEY); }
+    if (!prefs.persist && wasPersist) { cseStore.remove(CHAT_KEY); localStorage.removeItem(ACTIVE_KEY); }
 }
 
 function exportChat() {
@@ -1750,7 +1800,7 @@ $('#btn-clear').onclick = () => {
     if (!confirm('Delete every chat on this device? This can’t be undone.')) return;
     if (busy) abortCtl?.abort();
     chats = []; activeId = null; blobs.clear();
-    localStorage.removeItem(CHAT_KEY); localStorage.removeItem(ACTIVE_KEY);
+    cseStore.remove(CHAT_KEY); localStorage.removeItem(ACTIVE_KEY);
     renderList(); renderThread(); settingsDlg.close();
 };
 $('#open-admin').onclick = openAdmin;
@@ -3181,8 +3231,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && HF.on) hfS
         const have = new Map(chats.map(c => [c.id, c]));
         d.chats.forEach(c => { if (c && c.id && Array.isArray(c.messages) && (!have.has(c.id) || (c.updated || 0) > (have.get(c.id).updated || 0))) have.set(c.id, c); });
         try {
-            localStorage.setItem(CHAT_KEY, JSON.stringify([...have.values()]));
-            localStorage.setItem(PREF_KEY, JSON.stringify({ ...prefs, ...d.prefs }));
+            cseStore.set(CHAT_KEY, JSON.stringify([...have.values()]));
+            cseStore.set(PREF_KEY, JSON.stringify({ ...prefs, ...d.prefs }));
         } catch (e) { toast('Not enough browser storage to restore.'); return; }
         toast('Restored. Reloading...', 1500); setTimeout(() => location.reload(), 1200);
     };
@@ -3878,7 +3928,7 @@ if (!Array.isArray(prefs.projects)) prefs.projects = [];
 const projById = id => prefs.projects.find(p => p.id === id);
 const projChats = id => chats.filter(c => c.projectId === id && !c.incognito);
 function curProject() { const c = activeChat(); return projById(c ? c.projectId : pendingProject); }
-function saveProj() { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); return true; } catch (e) { return false; } }
+function saveProj() { try { cseStore.set(PREF_KEY, JSON.stringify(prefs)); return true; } catch (e) { return false; } }
 {
     const st = document.createElement('style');
     st.textContent = '.proj-intro{margin:0;color:var(--muted);font-size:13px;line-height:1.5}.proj-tag{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:-1px}.proj-sub{display:block;color:var(--muted);font-size:12px;margin:-4px 0 2px}.proj-form{display:grid;gap:8px;border:1px dashed var(--line);border-radius:var(--r-md);padding:10px}.proj-form textarea{min-height:140px}.proj-row-act{display:flex;gap:8px;flex-wrap:wrap}';
@@ -4820,7 +4870,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         }
         return wrap;
     }
-    async function runPy(src, out, files, btn, lab) {
+    async function runPy(src, out, files, btn, lab, lang) {
         if (btn._ac) { btn._ac.abort(); return; }
         out.replaceChildren(); files.replaceChildren(); files.hidden = true; out.hidden = false; if (lab) lab.hidden = false;
         const add = (t, cls) => { if (out.textContent.length < 20000) out.append(el('span', cls || '', t + '\n')); };
@@ -4835,7 +4885,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         const tm = setTimeout(() => ac.abort(), 1200000);
         try {
             const firstLine = out.firstChild, base = firstLine ? firstLine.textContent : '';
-            const { r, j } = await sbRun(src, stdin, collectInputs(), ac.signal, v => { const t = noteText(v); if (firstLine && firstLine.isConnected) firstLine.textContent = (t ? t + '\n' : base); });
+            const { r, j } = await sbRun(src, stdin, collectInputs(), ac.signal, v => { const t = noteText(v); if (firstLine && firstLine.isConnected) firstLine.textContent = (t ? t + '\n' : base); }, undefined, undefined, lang);
             out.replaceChildren();
             if (!r.ok || !j.ok) { add(j.error || ('Request failed (' + r.status + ').'), 'e'); return; }
             if (j.blocked) { add('Not run: ' + j.blocked + '. Ask the AI to write it another way.', 'e'); return; }
@@ -4854,14 +4904,14 @@ let noteOutputs = function (c, files) {                     // remember the name
         const pre = box.querySelector('pre'), bar = box.querySelector('.code-bar'), grp = bar && bar.lastElementChild;
         if (!pre || !grp || box.dataset.r43) return;
         const lang = ((pre.querySelector('code') && pre.querySelector('code').className.match(/language-([\w+#-]+)/)) || [])[1] || '';
-        if (!/^(py|python|python3)$/i.test(lang)) return;
         box.dataset.r43 = '1';
         const src = pre.textContent;
         status.then(on => {
-            if (!on || !box.isConnected) return;
+            const id = lang && sbLang(lang);
+            if (!on || !id || !box.isConnected) return;
             const run = el('button', 'copy', tt('Run')); run.type = 'button'; run.title = 'Runs on a separate sandbox server: up to about 10 minutes, files you save in out/ appear as downloads';
             const lab = el('div', 'run-lab', tt('Output:')); lab.hidden = true; const out = el('pre', 'run-out'); out.hidden = true; const files = el('div', 'run-files'); files.hidden = true; box.append(lab, out, files);
-            run.onclick = () => runPy(src, out, files, run, lab);
+            run.onclick = () => runPy(src, out, files, run, lab, id);
             grp.prepend(run); wake();
         });
     }
@@ -4884,7 +4934,7 @@ let noteOutputs = function (c, files) {                     // remember the name
     const noteText = v => !v ? '' : v.state === 'queued' ? (v.ahead ? (v.waiting > 1 ? tf('Waiting in line: #{0} of {1}', v.position || v.ahead, v.waiting) : tf('Waiting in line ({0} ahead)', v.ahead)) : tt('Waiting for the sandbox…')) : (v.note ? tt(v.note) : '') + (v.state === 'running' && v.elapsedMs > 3000 ? (v.note ? ' · ' : tt('Python is running…') + ' ') + Math.round(v.elapsedMs / 1000) + ' s' : '');
     const wsId = () => { const c = activeChat(); return c && c.id ? String(c.id).slice(0, 80) : ''; };   // the chat id: files this chat made are kept for about an hour and come back in in/
     // Runs one program as a background job and waits for the answer: resolves { r, j } like the old single request did. resumeId picks up a job that was started before a reload.
-    async function sbRun(code, stdin, inputs, signal, onNote, resumeId, onId) {
+    async function sbRun(code, stdin, inputs, signal, onNote, resumeId, onId, lang) {
         // Waits ms, but wakes early when the tab becomes visible again or the network comes back (a phone that slept or a throttled tab must not leave the run looking stuck).
         const sleep = ms => new Promise((res, rej) => { const wakeUp = () => { if (!document.hidden) { clearTimeout(t); done(); res(); } }; const done = () => { document.removeEventListener('visibilitychange', wakeUp); window.removeEventListener('online', wakeUp); }; const t = setTimeout(() => { done(); res(); }, ms); document.addEventListener('visibilitychange', wakeUp); window.addEventListener('online', wakeUp); if (signal) { if (signal.aborted) { clearTimeout(t); done(); rej(new DOMException('Aborted', 'AbortError')); } else signal.addEventListener('abort', () => { clearTimeout(t); done(); rej(new DOMException('Aborted', 'AbortError')); }, { once: true }); } });
         // One status check with its own 15 s limit: a request that hangs (dead mobile connection, sleeping tab) used to freeze the card on "Python is running" until a reload.
@@ -4892,9 +4942,9 @@ let noteOutputs = function (c, files) {                     // remember the name
         let id = resumeId;
         try {
             if (!id) {
-                const r = await fetch('/api/sandbox/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs, ws: wsId() }), signal });
+                const r = await fetch('/api/sandbox/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs, ws: wsId(), lang }), signal });
                 if (r.status === 404 || r.status === 405) {   // an older server without background runs: the old single request
-                    const r2 = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs, ws: wsId() }), signal });
+                    const r2 = await fetch('/api/sandbox/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, stdin, inputs, ws: wsId(), lang }), signal });
                     return { r: r2, j: await r2.json().catch(() => ({})) };
                 }
                 const j = await r.json().catch(() => ({}));
@@ -4926,8 +4976,10 @@ let noteOutputs = function (c, files) {                     // remember the name
         let total = 0;
         return [...got].reverse().filter(([, t]) => (total += t.length) <= 1500000).slice(0, 6).map(([name, t]) => ({ name, b64: b64u(t) }));
     }
-    const RUN_RE = /```(?:python|py|python3)(?:[ \t]+run\b)?[^\n]*\n([\s\S]*?)```/i;   // ANY python block is run for real (the AI cannot just claim a result)
-    const firstRun = text => { const m = RUN_RE.exec(text || ''); return m ? { code: m[1], end: m.index + m[0].length } : null; };
+    const RUN_RE = /```(?:(?:python|py|python3)(?:[ \t]+run\b)?|(javascript|js|typescript|ts|bash|sh|c|cpp|java|go|ruby|php|perl|sql)[ \t]+run\b)[^\n]*\n([\s\S]*?)```/i;
+    const SB_ALIAS = { js: 'javascript', ts: 'typescript', sh: 'bash', py: 'python', python3: 'python' };
+    const sbLang = n => { const l = String(n || 'python').toLowerCase(), id = SB_ALIAS[l] || l; return id === 'python' || (SB.info && SB.info.langs || []).includes(id) ? id : null; };   // ANY python block is run for real (the AI cannot just claim a result)
+    const firstRun = text => { const m = RUN_RE.exec(text || ''); const lang = m && sbLang(m[1]); return lang ? { code: m[2], end: m.index + m[0].length, lang } : null; };
     const cutMid = (s, n) => s.length <= n ? s : s.slice(0, Math.round(n * 0.6)) + '\n…[' + (s.length - n) + ' characters left out]…\n' + s.slice(-Math.round(n * 0.4));
     const toolFiles = new Map(); // files from automatic runs: message id -> files (they live until the page is reloaded)
     const MAX_AUTO = 4;          // automatic runs after one message of the person
@@ -4964,7 +5016,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         const chat = activeChat(); if (!chat || busy || !m.toolCode) return;
         btn.disabled = true;
         try {
-            if (!(await autoRun(chat, m.toolCode))) return;
+            if (!(await autoRun(chat, m.toolCode, m.toolLang))) return;
             const nt = chat.messages[chat.messages.length - 1];
             if (nt && nt.tool) { nt.text = String(nt.text || '').replace(/\n\nNow carry on\.[\s\S]*$/, ''); nt.rerun = true; saveChats(); }
         } catch (e) { /* the card already says what went wrong */ } finally { btn.disabled = false; }
@@ -5009,8 +5061,8 @@ let noteOutputs = function (c, files) {                     // remember the name
         return files;
     }
     const cardNote = (tm, v) => { const n = document.querySelector('[data-id="' + tm.id + '"] summary'); if (n) n.textContent = '\u{1F40D} ' + (noteText(v) || tt('Python is running…')); };
-    async function autoRun(chat, code) { // runs one program for the AI as a background job; returns false if the person stopped it
-        const tm = { id: uid(), role: 'tool', tool: true, text: '', toolOut: '', toolBad: false, toolMs: 0, ts: Date.now(), toolCode: String(code).slice(0, 20000) };   // the program is kept so the card can show it and run it again
+    async function autoRun(chat, code, lang) { // runs one program for the AI as a background job; returns false if the person stopped it
+        const tm = { id: uid(), role: 'tool', tool: true, text: '', toolOut: '', toolBad: false, toolMs: 0, ts: Date.now(), toolCode: String(code).slice(0, 20000), toolLang: lang || 'python' };   // the program is kept so the card can show it and run it again
         chat.messages.push(tm);
         let node = buildMsg(tm, true); thread.append(node); scrollBottom(true);
         setBusy(true);
@@ -5019,7 +5071,7 @@ let noteOutputs = function (c, files) {                     // remember the name
         const tmo = setTimeout(() => { slow = true; ac.abort(); }, 1200000);
         try {
             wake();
-            const { r, j } = await sbRun(code, '', collectInputs(), ac.signal, v => cardNote(tm, v), null, id => { tm.jobId = id; saveChats(); });   // the job id is saved with the chat so a reload can pick the result up
+            const { r, j } = await sbRun(code, '', collectInputs(), ac.signal, v => cardNote(tm, v), null, id => { tm.jobId = id; saveChats(); }, lang);   // the job id is saved with the chat so a reload can pick the result up
             applyResult(chat, tm, r, j);
         } catch (e) {
             if (e.name === 'AbortError' && !slow) stopped = true;
@@ -5084,7 +5136,7 @@ let noteOutputs = function (c, files) {                     // remember the name
             m.text = m.text.slice(0, run.end).replace(/\s+$/, '');   // anything written after the block could only be a guess at the output
             const node = $('[data-id="' + m.id + '"]'); if (node) paintAssistant(node, m, false);
             saveChats();
-            if (!(await autoRun(chat, run.code))) return;
+            if (!(await autoRun(chat, run.code, run.lang))) return;
             await inner.call(null, chat);
         }
     }
@@ -5106,7 +5158,9 @@ let noteOutputs = function (c, files) {                     // remember the name
         const lib = libs.length ? libs.join(', ') : 'numpy, pandas, scipy, scikit-learn, statsmodels, sympy, networkx, matplotlib, seaborn, plotly, pillow, scikit-image, opencv, wordcloud, python-docx, openpyxl, xlsxwriter, python-pptx, reportlab, fpdf2, pypdf, pdfplumber, pymupdf, requests, beautifulsoup4, lxml, rapidfuzz, shapely, pyarrow, markdown, pyyaml, tabulate, qrcode, python-dateutil, pytz';
         const secs = (info && info.limits && info.limits.seconds) || 600;
         const auto = prefs.pyAuto !== false && !prefs.kids;
+        const other = info && info.langs && info.langs.length ? 'OTHER LANGUAGES in the same sandbox: ' + info.langs.join(', ') + '. No internet in these. To run one yourself, start the block with the language and the word run, for example ```bash run, and end your reply after the block.' : '';
         return [
+            other,
             'PYTHON SANDBOX: you can run Python 3' + (info && info.python ? ' (' + info.python + ')' : '') + ' on a separate sandbox server (about ' + secs + ' seconds per run, nobody can type into it).',
             auto
                 ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Do not work out calculations, counts, sorting, dates or data in your head: run Python and quote only its real output. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for plain knowledge, writing or advice that needs no computing. A run goes on in the background on the server, so it also survives a page reload. A plain ```python block is only shown with a Run button for the user. FILES KEEP: files you save in out/ in this chat (and files the user attached) are kept for about an hour, so a LATER program of this chat finds them in the folder in/ under the same names: load them instead of rebuilding, and save the new version into out/.'
@@ -5669,8 +5723,8 @@ extraSystem = function () {
             const have = new Map(chats.map(c => [c.id, c]));
             cc.forEach(r => { const c = r.data; if (c.id && (!have.has(c.id) || (c.updated || 0) > (have.get(c.id).updated || 0))) have.set(c.id, c); });
             try {
-                localStorage.setItem(CHAT_KEY, JSON.stringify([...have.values()]));
-                if (pr) localStorage.setItem(PREF_KEY, JSON.stringify(Object.assign({}, prefs, pr.data, prefs.pin ? { pin: prefs.pin } : {})));
+                cseStore.set(CHAT_KEY, JSON.stringify([...have.values()]));
+                if (pr) cseStore.set(PREF_KEY, JSON.stringify(Object.assign({}, prefs, pr.data, prefs.pin ? { pin: prefs.pin } : {})));
             } catch (e) { toast(tt('Not enough browser storage to restore.')); return; }
             toast(tt('Restored. Reloading...'), 1500); setTimeout(() => location.reload(), 1200);
         } catch (e) { toast(tt('Restore failed') + ': ' + e.message, 6000); }
@@ -6686,7 +6740,7 @@ fetch('/api/register-visitor', { method: 'POST', headers: { 'Content-Type': 'app
 fetch('/api/config').then(r => r.json()).then(c => { config = c; addFreeOptions(c); buildVersion = c.version; refreshNotice(); }).catch(() => {}).finally(() => { bootDone = true; renderList(); });
 connectWS();
 showShared();
-})();
+});
 </script>
 </body>
 </html>
