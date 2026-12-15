@@ -446,20 +446,26 @@ function fitLimits(name) {
     };
 }
 const cutMid = (s, n) => s.length <= n ? s : s.slice(0, Math.round(n * 0.6)) + `\n…[${s.length - n} characters left out]…\n` + s.slice(-Math.round(n * 0.4));
+const SUM_MARK = '[Summary of the earlier part of this conversation';   // the page puts its running summary of the old messages at the start of the chat
 function fitHistory(messages, maxChars) {
     if (messages.reduce((n, m) => n + m.content.length, 0) <= maxChars) return { messages, trimmed: false };
-    const older = Math.max(1200, Math.floor(maxChars / 6));   // an older message may keep this much; the newest may use most of the room
-    let left = maxChars;
+    // The summary pair (the page's memory of what was left out) is never dropped: it is shortened only if it is very long.
+    const hasSum = messages.length > 3 && messages[0].role === 'user' && messages[0].content.startsWith(SUM_MARK) && messages[1].role === 'assistant';
+    const pinned = hasSum ? [{ ...messages[0], content: cutMid(messages[0].content, Math.floor(maxChars * 0.4)) }, messages[1]] : [];
+    const rest = hasSum ? messages.slice(2) : messages, pinnedChars = pinned.reduce((n, m) => n + m.content.length, 0);
+    const room = Math.max(2000, maxChars - pinnedChars);
+    const older = Math.max(1200, Math.floor(room / 6));   // an older message may keep this much; the newest may use most of the room
+    let left = room;
     const kept = [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const newest = i === messages.length - 1;
+    for (let i = rest.length - 1; i >= 0; i--) {
+        const newest = i === rest.length - 1;
         if (!newest && left < 300) break;
-        const content = cutMid(messages[i].content, Math.max(300, Math.min(newest ? Math.floor(maxChars * 0.7) : older, left)));
+        const content = cutMid(rest[i].content, Math.max(300, Math.min(newest ? Math.floor(room * 0.7) : older, left)));
         left -= content.length;
-        kept.unshift({ ...messages[i], content });
+        kept.unshift({ ...rest[i], content });
     }
     while (kept.length > 1 && kept[0].role !== 'user') kept.shift();
-    return { messages: kept, trimmed: true };
+    return { messages: [...pinned, ...kept], trimmed: true };
 }
 const isTooLarge = e => !!e && (e.tooLarge === true || Number(e.status) === 413);
 // run(messages, maxTokens, system) makes the real call. o.started() says whether text already went to the visitor (then nothing can be retried); o.onTrim() is told once when history was left out.
