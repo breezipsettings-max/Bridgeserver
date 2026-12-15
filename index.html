@@ -523,7 +523,7 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
                 <div class="staged" id="staged" hidden></div>
                 <textarea id="input" rows="1" placeholder="Message, or paste or drop a screenshot" aria-label="Message"></textarea>
                 <div class="comp-row">
-                    <input type="file" id="file" multiple hidden accept="image/*,video/*,.zip,.txt,.md,.js,.mjs,.ts,.tsx,.jsx,.json,.html,.css,.py,.java,.c,.cpp,.cs,.go,.rs,.sh,.yml,.yaml,.xml,.csv,.log,.sql,.pdf,.docx,.pptx,.xlsx,.tsv,.ini,.toml,.env,.rb,.php,.swift,.kt,.lua,.r,.tex,.srt,.vtt,.svg,.jsonl,.ipynb,.bat,.ps1,.vue,.svelte,.scss,.less,.dart">
+                    <input type="file" id="file" multiple hidden accept="image/*,video/*,.zip,.txt,.md,.js,.mjs,.ts,.tsx,.jsx,.json,.html,.css,.py,.java,.c,.cpp,.cs,.go,.rs,.sh,.yml,.yaml,.xml,.csv,.log,.sql,.pdf,.docx,.pptx,.xlsx,.tsv,.ini,.toml,.env,.rb,.php,.swift,.kt,.lua,.r,.tex,.srt,.vtt,.svg,.jsonl,.ipynb,.bat,.ps1,.vue,.svelte,.scss,.less,.dart,.dll,.exe,.so,.dylib,.sys,.ocx,.pyd,.winmd,.cpl,.scr,.drv,.efi,.o,.elf,.bin">
                     <span class="addwrap"><button class="icon-btn" id="attach" type="button" aria-label="Add files or images" aria-haspopup="menu" data-icon="clip"></button>
                     <div class="addmenu" id="add-menu" role="menu" hidden>
                         <button type="button" role="menuitem" id="add-files">Upload files or images<small>Code, text, ZIP, screenshots, video</small></button>
@@ -1482,7 +1482,7 @@ function send() {
     delete chat.draft; newDraft = '';
     const msg = {
         id: uid(), role: 'user', text, ts: Date.now(),
-        attachments: staged.map(s => ({ id: s.id, kind: s.kind, name: s.name, size: s.size, thumb: s.thumb, content: s.content, lowRes: s.lowRes || undefined }))
+        attachments: staged.map(s => ({ id: s.id, kind: s.kind, name: s.name, size: s.size, thumb: s.thumb, content: s.content, bin: s.bin || undefined, lowRes: s.lowRes || undefined }))
     };
     staged.forEach(s => { if (s.images) blobs.set(msg.id + ':' + s.id, s.images); });
     if (!chat.messages.length) chat.title = (text || staged[0]?.name || 'New chat').replace(/\s+/g, ' ').slice(0, 48);
@@ -2496,6 +2496,19 @@ addFile = async function (f) {
         return;
     }
     return _afR(f);
+};
+
+/* ---- Round 71: program files (dll exe so dylib ...) are attached as bytes for the sandbox; the AI reads them with binlab ---- */
+const BIN_EXT = /\.(dll|exe|so|dylib|sys|ocx|pyd|winmd|cpl|scr|drv|efi|o|elf|bin)$/i, BIN_MAX = 3 * 1024 * 1024;
+const _afBin = addFile;
+addFile = async function (f) {
+    const name = f.name || 'file';
+    if (!BIN_EXT.test(name)) return _afBin(f);
+    if (f.size > BIN_MAX) throw new Error('too large for the sandbox (limit 3 MB)');
+    const u = new Uint8Array(await f.arrayBuffer()); let bin = '';
+    for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode.apply(null, u.subarray(i, i + 32768));
+    const safe = name.replace(/[^\w.\- ]/g, '_').slice(0, 80);
+    staged.push({ id: uid(), kind: 'text', name, size: fmt(f.size), bin: btoa(bin), content: '[Program file, ' + f.size.toLocaleString() + ' bytes. The bytes are not shown here: they are in the sandbox folder in/ as "' + safe + '". Read it with: import binlab; binlab.info("in/' + safe + '"). It is only read, never run.]' });
 };
 
 /* ---------- Round 20: Share link (read-only, kept inside the link), notifications through a service worker, installable app ---------- */
@@ -4411,6 +4424,8 @@ Object.assign(RU_X, { 'Search in this chat': 'Поиск в этом чате', 
 /* ----- Round 37: "What's new" (update log). ADD ONE ENTRY AT THE TOP OF WN AFTER EVERY ROUND. Not an AI feature. ----- */
 {
     const WN = [
+        { v: '2026-12-15-b', d: '15 Dec 2026', t: 'Memory for very long chats', items: ['Very long chats: the oldest messages are now folded into a short running summary instead of being forgotten, so the AI keeps names, facts and decisions from far back. It is written in the background by a free model, so it can miss details.'] },
+        { v: '2026-12-15-c', d: '15 Dec 2026', t: 'Program files in the sandbox', items: ['Attach .dll, .exe, .so, .dylib and similar program files (up to 3 MB). The AI can open them in the sandbox and show header, strings, imports, exports, machine code and, for .NET files, types and IL. Files are only read, never run.'] },
         { v: '2026-12-15-a', d: '15 Dec 2026', t: 'More languages and bigger storage', items: ['Sandbox: besides Python it can now run JavaScript, TypeScript, Bash, C, C++, Java, Perl, Go, Ruby, PHP and SQL, as far as the sandbox server has them. Those blocks get a Run button.', 'The AI can run them itself with a block that starts with the language and the word run.', 'These languages run locked down, with no internet.', 'Chats and settings are now saved in IndexedDB, so there is much more room. Your old data moves over by itself.'] },
         { v: '2026-12-13-l', d: '13 Dec 2026', t: 'Less crowded on a phone', items: ['Phone top bar: the extra buttons (activity, files, share, side panel, incognito, search, ping) fold behind one arrow button that opens a list.', 'Phone message box: Web, Think and the model name fold behind one arrow button. It shows a dot while Web or Think is on.', 'Phone: the buttons under a reply wrap onto a second line instead of being cut off.'] },
         { v: '2026-12-13-k', d: '13 Dec 2026', t: 'Chat files', items: ['Top bar: a Files button (page icon) lists everything in the chat: the files the AI wrote (Artifacts, with Download all) and the files you attached (Content).', 'Top bar: a Show side panel / Hide side panel button. Both buttons only appear when the chat has files, yours or the AI\'s.'] },
@@ -4794,7 +4809,7 @@ Object.assign(RU_X, { 'Chat options': 'Параметры чата', 'Add to pro
     const sp = $('#set-speed'); sp.value = prefs.replySpeed || 'quick';
     sp.addEventListener('change', () => { prefs.replySpeed = sp.value; savePrefs(); toast('Reply speed: ' + sp.selectedOptions[0].textContent, 2200); });
 
-    const CTX_CHARS = 90000, OLD_FILE = 4000, KEEP_FULL_TURNS = 2;
+    const CTX_CHARS = 48000, OLD_FILE = 4000, KEEP_FULL_TURNS = 2;
     const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const fileRe = new RegExp(esc(FENCE) + '\\n([\\s\\S]*?)\\n' + esc(FENCE) + '\\n', 'g');
     const _bw42 = buildWire;
@@ -4971,11 +4986,15 @@ let noteOutputs = function (c, files) {                     // remember the name
             throw e;
         }
     }
-    function collectInputs() { // text files attached in this chat (newest win), up to 6 files and about 1.5 MB; the program finds them in in/
+    function collectInputs() { // files attached in this chat (newest win), up to 6 files; text is sent as UTF-8, program files as their own bytes; the program finds them in in/
         const c = activeChat(), got = new Map();
-        (c ? c.messages : []).forEach(m => (m.attachments || []).forEach(a => { if (a.kind === 'text' && typeof a.content === 'string' && a.name) got.set(a.name.replace(/[^\w.\- ]/g, '_').slice(0, 80), a.content); }));
+        (c ? c.messages : []).forEach(m => (m.attachments || []).forEach(a => {
+            if (a.kind !== 'text' || !a.name) return;
+            const n = a.name.replace(/[^\w.\- ]/g, '_').slice(0, 80);
+            if (typeof a.bin === 'string') got.set(n, a.bin); else if (typeof a.content === 'string') got.set(n, b64u(a.content));
+        }));
         let total = 0;
-        return [...got].reverse().filter(([, t]) => (total += t.length) <= 1500000).slice(0, 6).map(([name, t]) => ({ name, b64: b64u(t) }));
+        return [...got].reverse().filter(([, b]) => (total += b.length) <= 5500000).slice(0, 6).map(([name, b64]) => ({ name, b64 }));
     }
     const RUN_RE = /```(?:(?:python|py|python3)(?:[ \t]+run\b)?|(javascript|js|typescript|ts|bash|sh|c|cpp|java|go|ruby|php|perl|sql)[ \t]+run\b)[^\n]*\n([\s\S]*?)```/i;
     const SB_ALIAS = { js: 'javascript', ts: 'typescript', sh: 'bash', py: 'python', python3: 'python' };
@@ -5160,8 +5179,10 @@ let noteOutputs = function (c, files) {                     // remember the name
         const secs = (info && info.limits && info.limits.seconds) || 600;
         const auto = prefs.pyAuto !== false && !prefs.kids;
         const other = info && info.langs && info.langs.length ? 'OTHER LANGUAGES in the same sandbox: ' + info.langs.join(', ') + '. No internet in these. To run one yourself, start the block with the language and the word run, for example ```bash run, and end your reply after the block.' : '';
+        const bl = libs.includes('pefile') ? 'PROGRAM FILES (dll, exe, so, dylib, sys, pyd, winmd): when the user attaches one, it is in in/ with its own name. You cannot read its bytes in the chat, so run Python with import binlab and start with binlab.info("in/NAME"); then binlab.strings, binlab.imports, binlab.exports, binlab.disasm(path, name_or_address, count); for .NET files binlab.dotnet_types, binlab.dotnet_methods, binlab.il, binlab.dotnet_strings, binlab.dotnet_refs. It is a STATIC reader: files are only read, never run. Say what the output shows and what it does not prove; never invent code that was not printed. If asked for source code of a .NET file, work from the IL you printed and say it is a reconstruction.' : '';
         return [
             other,
+            bl,
             'PYTHON SANDBOX: you can run Python 3' + (info && info.python ? ' (' + info.python + ')' : '') + ' on a separate sandbox server (about ' + secs + ' seconds per run, nobody can type into it).',
             auto
                 ? 'RUN IT YOURSELF: write the program in a code block whose first line is ```python run  and END your reply right after the block (any ```python block is run by the site anyway, and anything you write after it is thrown away, so never write the output yourself). The site runs it at once and sends you the REAL output as the next message, then you carry on: explain the result, or fix an error and run again. Never write what a program prints before you have seen the real output. Up to ' + MAX_AUTO + ' automatic runs after each message of the user. Do not work out calculations, counts, sorting, dates or data in your head: run Python and quote only its real output. Use it for calculations, data work, making files, charts, and looking things up on the internet; do not use it for plain knowledge, writing or advice that needs no computing. A run goes on in the background on the server, so it also survives a page reload. A plain ```python block is only shown with a Run button for the user. FILES KEEP: files you save in out/ in this chat (and files the user attached) are kept for about an hour, so a LATER program of this chat finds them in the folder in/ under the same names: load them instead of rebuilding, and save the new version into out/.'
@@ -5231,6 +5252,65 @@ let noteOutputs = function (c, files) {                     // remember the name
     buildWire = function (chat) {
         let w = _bwCap(chat);
         if (w.length > 60) { w = w.slice(-60); while (w.length > 1 && w[0].role !== 'user') w.shift(); }
+        return w;
+    };
+}
+
+/* ---------- Round 70: MEMORY FOR VERY LONG CHATS ----------
+   Everything older than the newest ~30,000 characters / 50 messages is folded into a short running summary (chat.sum, max 2,600 characters, saved with the chat)
+   by a background request (spare providers, like the translator). Updated 6+ messages at a time, at most 4 steps per send. Sending never waits for it.
+   The summary travels as the first two messages of the wire (a user message starting with SUM_MARK plus an assistant 'Understood'; index.js fitHistory never drops that pair).
+   If an old message is edited or removed (signature check) the summary is ignored and rebuilt. */
+{
+    const SUM_MARK = '[Summary of the earlier part of this conversation', KEEP_CHARS = 30000, KEEP_MSGS = 50, SUM_MAX = 2600, STEP_MIN = 6, STEPS_MAX = 4, BATCH_MSGS = 20, BATCH_CHARS = 12000;
+    const txt = m => String(m.text || '');
+    const sig = ms => { let h = 5381; for (const m of ms) { const s = (m.id || '') + '|' + m.role + '|' + txt(m); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return ms.length + ':' + (h >>> 0).toString(36); };
+    const good = chat => { const s = chat && chat.sum; return !!(s && s.text && s.n > 0 && s.n <= chat.messages.length && s.sig === sig(chat.messages.slice(0, s.n))); };
+    // where the newest part starts: the index of a user message, so that the part kept in full begins with a question
+    function tailStart(ms) {
+        let chars = 0, k = ms.length;
+        for (let i = ms.length - 1; i >= 0; i--) { chars += txt(ms[i]).length; if (chars > KEEP_CHARS || ms.length - i > KEEP_MSGS) break; k = i; }
+        while (k < ms.length && ms[k].role !== 'user') k++;
+        return k;
+    }
+    const label = m => m.role === 'assistant' ? 'AI' : m.role === 'user' ? 'User' : 'Program result';
+    async function ask(prompt) {
+        let last;
+        for (const p of (typeof trOrder === 'function' ? trOrder() : [undefined])) {
+            try { const out = await askServer(prompt, 60000, new AbortController().signal, p); if (out && out.trim().length > 40) return out.trim(); } catch (e) { last = e; }
+        }
+        throw last || new Error('no summary');
+    }
+    async function advance(chat) {
+        if (chat._sumBusy) return; chat._sumBusy = true;
+        try {
+            for (let step = 0; step < STEPS_MAX; step++) {
+                const ms = chat.messages;
+                if (chat.sum && !good(chat)) delete chat.sum;           // an old message was edited or removed: start again
+                const n = chat.sum ? chat.sum.n : 0, k = tailStart(ms);
+                if (k - n < STEP_MIN) return;
+                let e = n, chars = 0;
+                while (e < k && e - n < BATCH_MSGS && chars < BATCH_CHARS) { chars += Math.min(txt(ms[e]).length, 1500); e++; }
+                while (e < k && ms[e].role !== 'user') e++;             // end on a boundary: the next message is a question
+                const part = ms.slice(n, e).map(m => label(m) + ': ' + (txt(m).length > 1500 ? txt(m).slice(0, 1000) + ' [...] ' + txt(m).slice(-400) : txt(m))).join('\n');
+                const prompt = 'You keep the long-term memory of a chat. Update the summary below by folding in the NEW MESSAGES. Keep names, facts, numbers, decisions, the user\'s preferences and goals, open tasks, and file or code names. Drop greetings and small talk. Write plain text in the language of the chat, at most 2000 characters. Reply with ONLY the new summary.\n\nCURRENT SUMMARY:\n' + (chat.sum ? chat.sum.text : '(none yet)') + '\n\nNEW MESSAGES:\n' + part;
+                const before = sig(ms.slice(0, e)), out = (await ask(prompt)).slice(0, SUM_MAX);
+                if (chat.messages !== ms || sig(ms.slice(0, e)) !== before) return;   // the chat changed while we waited
+                chat.sum = { n: e, text: out, sig: before, ts: Date.now() };
+                try { saveChats(); } catch (er) { /* the summary is only a help */ }
+            }
+        } catch (er) { /* free providers fail sometimes: try again with the next send */ }
+        finally { chat._sumBusy = false; }
+    }
+    const _bw70 = buildWire;
+    buildWire = function (chat) {
+        let w;
+        if (chat && Array.isArray(chat.messages) && good(chat)) {
+            w = _bw70.call(this, { ...chat, messages: chat.messages.slice(chat.sum.n) });
+            while (w.length && w[0].role !== 'user') w.shift();
+            w = [{ role: 'user', content: SUM_MARK + ' (' + chat.sum.n + ' older messages). Use it as background; the newest messages follow.]\n' + chat.sum.text }, { role: 'assistant', content: 'Understood.' }, ...w];
+        } else w = _bw70.apply(this, arguments);
+        if (chat && Array.isArray(chat.messages) && chat.messages.length >= STEP_MIN + 10 && !chat._sumBusy) setTimeout(() => advance(chat), 0);   // in the background: sending never waits for it
         return w;
     };
 }
