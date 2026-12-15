@@ -997,7 +997,7 @@ async function getSandboxInfo() {
         const r = await fetch(SANDBOX_URL + '/info', { headers: { 'X-Sandbox-Key': SANDBOX_KEY }, signal: AbortSignal.timeout(8000) });
         if ((r.headers.get('content-type') || '').includes('application/json')) {
             const j = await r.json();
-            if (j && j.ok) { sandboxInfo = { python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 90).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), more: (Array.isArray(j.more) ? j.more : []).slice(0, 80).map(x => String(x).slice(0, 30)), limits: { seconds: Number(j.limits && j.limits.seconds) || 0, workspaceMinutes: Number(j.limits && j.limits.workspaceMinutes) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
+            if (j && j.ok) { sandboxInfo = { langs: Object.keys(j.langs || {}).slice(0, 20), python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 90).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), more: (Array.isArray(j.more) ? j.more : []).slice(0, 80).map(x => String(x).slice(0, 30)), limits: { seconds: Number(j.limits && j.limits.seconds) || 0, workspaceMinutes: Number(j.limits && j.limits.workspaceMinutes) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
         }
     } catch (e) { /* asleep or an older sandbox: the page falls back to its built-in text */ }
     return sandboxInfo;
@@ -1032,12 +1032,13 @@ function sbPrepare(req, res) {
     // The chat's id becomes an unguessable workspace id (only this server can make it), so files from earlier runs of THE SAME chat come back in in/
     const wsRaw = typeof req.body.ws === 'string' ? req.body.ws.slice(0, 80) : '';
     const ws = wsRaw ? crypto.createHmac('sha256', SANDBOX_KEY).update('ws:' + wsRaw).digest('hex').slice(0, 32) : '';
-    return { code, stdinText, inputs, ws };
+    const lang = /^[a-z+]{1,12}$/.test(req.body.lang) ? req.body.lang : 'python';
+    return { code, stdinText, inputs, ws, lang };
 }
 // Sends one program to the sandbox and waits for the answer. The sandbox may be asleep (about a minute to wake), so it tries a few times;
 // only the code and the shared password are sent. Returns { status, body }, or null when the caller stopped waiting (isGone() / outer abort).
 const SB_REQ_MS = 16 * 60000;   // one run may take up to 10-15 minutes inside the sandbox (it streams spaces while it works, so the connection stays alive)
-async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, outer, ws) {
+async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, outer, ws, lang) {
     let last = 'The sandbox did not answer.';
     for (let i = 0; i < 6; i++) {
         if (isGone()) return null;
@@ -1049,7 +1050,7 @@ async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, o
         try {
             const r = await fetch(SANDBOX_URL + '/run', {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sandbox-Key': SANDBOX_KEY },
-                body: JSON.stringify({ code, stdin: stdinText, inputs, ws: ws || undefined }), signal: at.signal
+                body: JSON.stringify({ code, stdin: stdinText, inputs, ws: ws || undefined, lang }), signal: at.signal
             });
             const ct = r.headers.get('content-type') || '';
             if (ct.includes('application/json')) {
@@ -1074,7 +1075,7 @@ async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, o
 }
 app.post('/api/sandbox/run', async (req, res) => {   // the simple way (the Run button of older pages): wait here for the answer
     const p = sbPrepare(req, res); if (!p) return;
-    const out = await sandboxExec(p.code, p.stdinText, p.inputs, () => req.destroyed || res.writableEnded, null, 0, null, p.ws);
+    const out = await sandboxExec(p.code, p.stdinText, p.inputs, () => req.destroyed || res.writableEnded, null, 0, null, p.ws, p.lang);
     if (!out) { sandboxUsed = Math.max(0, sandboxUsed - 1); return; }
     if (out.status === 504) sandboxUsed = Math.max(0, sandboxUsed - 1);
     res.status(out.status).json(out.body);
@@ -1103,12 +1104,12 @@ app.post('/api/sandbox/start', (req, res) => {
     if (active.filter(j => j.ip === req.ip).length >= 3) return res.status(429).json({ ok: false, error: 'Several of your programs are already waiting. Please wait for them to finish.' });
     if (active.filter(j => j.state === 'queued').length >= SB_QUEUE_MAX) return res.status(429).json({ ok: false, error: `The sandbox is full right now (${SB_QUEUE_MAX} programs are waiting). Please try again in a minute.` });
     const p = sbPrepare(req, res); if (!p) return;
-    const job = { id: crypto.randomBytes(16).toString('hex'), ip: req.ip, state: 'queued', note: '', created: Date.now(), started: 0, finished: 0, result: null, ac: new AbortController(), code: p.code, stdin: p.stdinText, inputs: p.inputs, ws: p.ws };
+    const job = { id: crypto.randomBytes(16).toString('hex'), ip: req.ip, state: 'queued', note: '', created: Date.now(), started: 0, finished: 0, result: null, ac: new AbortController(), code: p.code, stdin: p.stdinText, inputs: p.inputs, ws: p.ws, lang: p.lang };
     sbJobs.set(job.id, job);
     sbChain = sbChain.then(async () => {
         if (job.state === 'cancelled') return;
         job.state = 'running'; job.started = Date.now();
-        const out = await sandboxExec(job.code, job.stdin, job.inputs, () => job.ac.signal.aborted, n => { job.note = n; }, Date.now() + SB_JOB_MAX_MS, job.ac.signal, job.ws);
+        const out = await sandboxExec(job.code, job.stdin, job.inputs, () => job.ac.signal.aborted, n => { job.note = n; }, Date.now() + SB_JOB_MAX_MS, job.ac.signal, job.ws, job.lang);
         job.code = null; job.inputs = null; job.finished = Date.now();
         if (job.state === 'cancelled' || !out) { job.state = 'cancelled'; sandboxUsed = Math.max(0, sandboxUsed - 1); return; }
         if (out.status === 504) sandboxUsed = Math.max(0, sandboxUsed - 1);
