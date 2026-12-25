@@ -496,6 +496,24 @@ html[data-holiday] dialog .dlg-head h2 { font-family:var(--serif); color:var(--a
 html[data-holiday] #settings-title::after { content:"  " attr(data-wish); font:italic 15px var(--serif); }
 html[data-holiday] #settings .tabs { background:var(--side); }
 html[data-holiday] #settings .set-main h3 { color:var(--accent); }
+/* Every other surface: thinking, reasoning, messages, popups, panels and overlays */
+html[data-holiday] .mark circle:nth-of-type(1) { fill:var(--c1); }
+html[data-holiday] .mark circle:nth-of-type(2) { fill:var(--c2); }
+html[data-holiday] .mark circle:nth-of-type(3) { fill:var(--c3); }
+html[data-holiday] .thinking { color:var(--accent); }
+html[data-holiday] .thinking .mark { width:26px; height:26px; color:var(--accent); }
+html[data-holiday] .thinking > span:not(.secs)::after { content:" " var(--hol-icon); display:inline-block; margin-left:4px; animation:hol-hop 1.1s ease-in-out infinite; }
+@keyframes hol-hop { 50% { transform:translateY(-4px) rotate(8deg); } }
+html[data-holiday] .thought { border-left:3px solid var(--c2); padding-left:10px; }
+html[data-holiday] .thought summary::after { content:" " var(--hol-icon); }
+html[data-holiday] .bubble { border:1px solid color-mix(in srgb,var(--accent) 35%,transparent); }
+html[data-holiday] .code-bar, html[data-holiday] .prose th { background:color-mix(in srgb,var(--accent) 12%,var(--code-bg)); }
+html[data-holiday] :is(.toast,.addmenu,.pmenu,.mod-menu,.mini-pop,.eff-pop,.mic-pop,.cm-pop,.fp-menu,.files-pop,#slash-menu,.viewer-box,.lb-box,#vo,#admin,#activity,#fpanel,.edit-box) { border-top:3px solid var(--accent); }
+html[data-holiday] :is(.viewer-head,.lb-head,.admin-head,.act-head,#shared-view .sv-head) { background:color-mix(in srgb,var(--accent) 12%,var(--bg)); }
+html[data-holiday] .drop div::before { content:var(--hol-icon) " "; }
+html[data-holiday] .onb { border-top:6px solid var(--accent); }
+html[data-holiday] .onb h1::before { content:var(--hol-icon) " "; }
+html[data-holiday] { scrollbar-color:color-mix(in srgb,var(--accent) 55%,transparent) transparent; }
 </style>
 <script>
 window.cseHoliday = (() => {
@@ -566,7 +584,7 @@ window.cseHoliday = (() => {
       const h = list.find(x => x[0] === id) || null, root = document.documentElement;
       this.current = h;
       if (h) {
-        root.setAttribute('data-holiday', h[0]);
+        root.setAttribute('data-holiday', h[0]); root.style.setProperty('--hol-icon', '"' + h[2] + '"');
         root.style.setProperty('--h-light', h[3]); root.style.setProperty('--h-dark', h[4]);
         h[5].split(',').forEach((c, i) => root.style.setProperty('--c' + (i + 1), c));
       } else root.removeAttribute('data-holiday');
