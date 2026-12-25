@@ -465,6 +465,46 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
 }
 @media (max-height: 480px) and (orientation: landscape) { .empty { padding-top: 2vh; } .composer-wrap { padding-bottom: 6px; } }
 </style>
+<style id="holiday-css">
+/* Holiday theme. Active only while <html data-holiday> is set. */
+html[data-holiday] { --bg:#f6f8f7; --side:#e9efec; --surface:#ffffff; --raised:#dfe8e3; --ink:#15251e; --muted:#53665d; --line:#d3ded8; --accent:#a81f33; --accent-ink:#fff; --code-bg:#edf2ef; }
+html[data-holiday][data-theme="dark"] { --bg:#0f1e19; --side:#0a1612; --surface:#17291f; --raised:#213729; --ink:#f1f4ee; --muted:#a3b7ab; --line:#2b4336; --accent:#f2c14e; --accent-ink:#241a02; --code-bg:#081310; }
+#hol-lights, #hol-snow, .hol-wish { display:none; }
+html[data-holiday] #hol-lights { display:block; position:fixed; top:env(safe-area-inset-top); left:0; width:100%; height:18px; z-index:55; pointer-events:none; }
+#hol-lights i { position:absolute; width:7px; height:11px; border-radius:50% 50% 50% 50% / 40% 40% 60% 60%; background:var(--c); box-shadow:0 0 8px 1px var(--c); animation:hol-glow 3.6s ease-in-out infinite; }
+#hol-lights i::before { content:""; position:absolute; left:1.5px; top:-3px; width:4px; height:4px; background:#33483d; }
+#hol-lights svg { position:absolute; inset:0; width:100%; height:100%; }
+@keyframes hol-glow { 50% { opacity:.45; box-shadow:0 0 2px var(--c); } }
+html[data-holiday] #hol-snow { display:block; position:fixed; inset:0; width:100%; height:100%; z-index:30; pointer-events:none; }
+html[data-holiday] .side { padding-top:22px; }
+html[data-holiday] .top { padding-top:calc(18px + env(safe-area-inset-top)); }
+html[data-holiday] #brand-mark { position:relative; display:inline-flex; }
+html[data-holiday] #brand-mark::after { content:""; position:absolute; left:5px; top:-9px; width:19px; height:16px; transform:rotate(16deg); background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M3 16C5 6 12 1 21 6l-3 2c1 3 2 5 2 8z' fill='%23c42a3c'/%3E%3Crect x='1' y='14' width='20' height='5' rx='2.5' fill='%23fff' stroke='%23bbb' stroke-width='.6'/%3E%3Ccircle cx='21' cy='7' r='3' fill='%23fff' stroke='%23bbb' stroke-width='.6'/%3E%3C/svg%3E") center/contain no-repeat; }
+html[data-holiday] #brand-mark circle:nth-of-type(1), html[data-holiday] .onb-logo circle:nth-of-type(1) { fill:#c42a3c; }
+html[data-holiday] #brand-mark circle:nth-of-type(2), html[data-holiday] .onb-logo circle:nth-of-type(2) { fill:#e0a92a; }
+html[data-holiday] #brand-mark circle:nth-of-type(3), html[data-holiday] .onb-logo circle:nth-of-type(3) { fill:#2f8f5b; }
+html[data-holiday] .hol-wish { display:block; margin:0; padding:2px 10px 4px; font:italic 15px var(--serif); color:var(--accent); }
+html[data-holiday] .composer { border-top:3px solid var(--accent); }
+</style>
+<script>
+window.cseHoliday = {
+  get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } },
+  apply() {
+    const mode = this.get('cse.holiday', 'auto'), n = new Date();
+    const season = n.getMonth() === 11 || (n.getMonth() === 0 && n.getDate() <= 6);
+    const on = mode === 'on' || (mode === 'auto' && season);
+    document.documentElement.toggleAttribute('data-holiday', on);
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = on ? '#a81f33' : '#0c7c75';
+  },
+  wish() {
+    const n = new Date(), mo = n.getMonth(), d = n.getDate();
+    if (mo === 11 && (d === 24 || d === 25 || d === 26)) return 'Happy Christmas';
+    if ((mo === 11 && d === 31) || (mo === 0 && d <= 2)) return 'Happy New Year';
+    return 'Happy holidays';
+  }
+};
+cseHoliday.apply();
+</script>
 </head>
 <body>
 <div class="banner" id="banner" hidden><span>A new version is ready.</span><button id="banner-btn" type="button">Refresh</button></div>
@@ -579,6 +619,8 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
             <div class="row"><div><label class="lbl" for="set-theme">Theme</label></div><select id="set-theme"><option value="auto">Match my device</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
             <div class="row"><div><label class="lbl" for="set-font">Response font</label><small>Serif looks bookish, Sans is cleaner.</small></div><select id="set-font"><option value="sans">Sans</option><option value="serif">Serif</option></select></div>
             <div class="row"><div><label class="lbl" for="set-width">Transcript width</label></div><select id="set-width"><option value="wide">Wide</option><option value="narrow">Narrow</option></select></div>
+            <div class="row"><div><label class="lbl" for="set-holiday">Holiday theme</label><small>Automatic shows it from 1 December to 6 January.</small></div><select id="set-holiday"><option value="auto">Automatic</option><option value="on">Always on</option><option value="off">Off</option></select></div>
+            <label class="row"><div><span class="lbl">Falling snow</span><small>Part of the holiday theme. Stays still if motion is reduced.</small></div><input type="checkbox" class="switch" id="set-snow"></label>
             <h3 style="margin-top:26px">Accessibility</h3>
             <div class="row"><div><label class="lbl" for="set-motion">Motion</label><small>Reduce motion in the app, or follow your system setting.</small></div><select id="set-motion"><option value="system">System</option><option value="reduce">Reduce</option></select></div>
             <div class="row"><div><label class="lbl" for="set-popups">Popups</label><small>Keep popups on screen until you close them. Otherwise they go away after a few seconds.</small></div><select id="set-popups"><option value="auto">Auto-dismiss</option><option value="stay">Stay until closed</option></select></div>
@@ -953,9 +995,17 @@ const SUGGESTIONS = [
 function emptyState() {
     const wrap = el('section', 'empty');
     const hr = new Date().getHours(), hi = T(hr < 5 ? 'g0' : hr < 12 ? 'g1' : hr < 18 ? 'g2' : 'g3');
-    wrap.append(el('h2', null, hi + (prefs.greet && prefs.name.trim() ? ', ' + prefs.name.trim() : '') + '. ' + T('ask')), el('p', null, tt('Ask a question, paste code, or drop in a screenshot and I will read it.')));
+    const hol = document.documentElement.hasAttribute('data-holiday'), english = (prefs.lang || 'en') === 'en';
+    const who = prefs.greet && prefs.name.trim() ? ', ' + prefs.name.trim() : '';
+    wrap.append(el('h2', null, (hol && english ? cseHoliday.wish() : hi) + who + '. ' + T('ask')), el('p', null, tt('Ask a question, paste code, or drop in a screenshot and I will read it.')));
     const grid = el('div', 'sugg');
-    SUGGESTIONS.forEach(s => {
+    const festive = [
+        { label: 'Write a card message', sub: 'Warm words for someone you love', prompt: 'Help me write a Christmas card message. Ask me who it is for first.' },
+        { label: 'Find a gift idea', sub: 'By person, interests and budget', prompt: 'Help me choose a gift. Ask me about the person and my budget.' },
+        { label: 'Plan a holiday meal', sub: 'Menu, timings and shopping list', prompt: 'Help me plan a holiday meal. Ask how many people and what they eat.' },
+        { label: 'Play a festive game', sub: 'Quiz, riddles or twenty questions', prompt: 'Let us play a festive game. Offer me a quiz, riddles or twenty questions.' }
+    ];
+    (hol && english ? [...festive, ...SUGGESTIONS.slice(0, 4)] : SUGGESTIONS).forEach(s => {
         const b = el('button'); b.type = 'button';
         b.append(el('span', null, tt(s.label)), el('small', null, tt(s.sub)));
         b.onclick = () => { input.value = s.prompt; autosize(); input.focus(); if (s.attach) $('#file').click(); if (s.web && !prefs.web) { prefs.web = true; savePrefs(); paintWeb(); } };
@@ -1095,7 +1145,7 @@ function renderThread() {
         if (last?.classList.contains('assistant')) last.classList.add('last');
     }
     stick = true;
-    scrollBottom(true);
+    if (!c || !c.messages.length) scrollEl.scrollTop = 0; else scrollBottom(true);
 }
 
 /* ---------- chat operations ---------- */
@@ -2379,12 +2429,13 @@ function drawIcon(color, angle) { // fills the whole 64px square, so it looks bi
     const pts = [0, 1, 2].map(k => { const t = -Math.PI / 2 + k * 2 * Math.PI / 3; return [21 * Math.cos(t), 21 * Math.sin(t)]; });
     g.strokeStyle = g.fillStyle = color; g.lineWidth = 5; g.lineJoin = 'round';
     g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.stroke();
-    pts.forEach(p => { g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.fill(); });
+    const festive = color === '#14b8a6' && document.documentElement.hasAttribute('data-holiday');
+    pts.forEach((p, k) => { if (festive) g.fillStyle = ['#e0a92a', '#2f8f5b', '#c42a3c'][k]; g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.fill(); });
     g.restore(); return iconCv.toDataURL('image/png');
 }
 function triUri(c) { return drawIcon(decodeURIComponent(c), 0); }
 const BLINK_COLORS = ['%2322d3ee', '%233b82f6', '%239ca3af']; // cyan, blue, grey
-const ORIGINAL_ICON = drawIcon('#14b8a6', 0); setFavicon(ORIGINAL_ICON);
+let ORIGINAL_ICON = drawIcon('#14b8a6', 0); setFavicon(ORIGINAL_ICON);
 let blinkTimer = null;
 function setFavicon(href) { const old = ICON_LINK(); if (!old) return; const n = old.cloneNode(); n.setAttribute('href', href); old.replaceWith(n); }
 function startBlink() {
@@ -6858,6 +6909,17 @@ const _alR63 = applyLang;
 applyLang = function () { _alR63(); seedR63(); };
 seedR63();
 
+/* ---------- holiday settings ---------- */
+$('#set-holiday').value = cseHoliday.get('cse.holiday', 'auto');
+$('#set-snow').checked = cseHoliday.get('cse.snow', 'on') === 'on';
+$('#set-holiday').addEventListener('change', () => {
+    try { localStorage.setItem('cse.holiday', $('#set-holiday').value); } catch (e) {}
+    cseHoliday.apply();
+    ORIGINAL_ICON = drawIcon('#14b8a6', 0); spinFrames.length = 0; setFavicon(ORIGINAL_ICON);
+    if (!activeChat()?.messages.length) renderThread();
+});
+$('#set-snow').addEventListener('change', () => { try { localStorage.setItem('cse.snow', $('#set-snow').checked ? 'on' : 'off'); } catch (e) {} });
+
 /* ---------- boot ---------- */
 applyTheme();
 refreshProfile();
@@ -6871,6 +6933,46 @@ fetch('/api/config').then(r => r.json()).then(c => { config = c; addFreeOptions(
 connectWS();
 showShared();
 });
+</script>
+<div id="hol-lights" aria-hidden="true"></div>
+<canvas id="hol-snow" aria-hidden="true"></canvas>
+<script>
+(() => {
+  const lights = document.getElementById('hol-lights'), colors = ['#e23b4e', '#f2c14e', '#38b26f', '#4aa8e0'];
+  const string = () => {
+    const w = innerWidth, n = Math.ceil(w / 80);
+    let path = 'M0 1', html = '';
+    for (let i = 0; i < n; i++) {
+      path += ` Q${i * 80 + 40} 11 ${i * 80 + 80} 1`;
+      html += `<i style="--c:${colors[i % 4]};left:${i * 80 + 36}px;top:7px;animation-delay:${(i % 4) * -.9}s"></i>`;
+    }
+    lights.innerHTML = `<svg><path d="${path}" fill="none" stroke="#33483d" stroke-width="1.5"/></svg>` + html;
+  };
+  addEventListener('resize', string); string();
+
+  const side = document.querySelector('.side-foot');
+  const wish = Object.assign(document.createElement('p'), { className: 'hol-wish', textContent: cseHoliday.wish() + '!' });
+  if (side) side.prepend(wish);
+
+  const c = document.getElementById('hol-snow'), g = c.getContext('2d'), root = document.documentElement;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const flakes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2, v: .015 + Math.random() * .03, p: Math.random() * 6 }));
+  let last = 0;
+  const frame = t => {
+    requestAnimationFrame(frame);
+    const dt = Math.min((t - last) / 1000, .05); last = t;
+    const on = root.hasAttribute('data-holiday') && cseHoliday.get('cse.snow', 'on') === 'on' && !calm.matches && root.dataset.motion !== 'reduce';
+    if (c.width !== innerWidth || c.height !== innerHeight) { c.width = innerWidth; c.height = innerHeight; }
+    g.clearRect(0, 0, c.width, c.height);
+    if (!on) return;
+    g.fillStyle = root.dataset.theme === 'dark' ? 'rgba(255,255,255,.55)' : 'rgba(120,160,190,.45)';
+    for (const f of flakes.slice(0, Math.min(70, Math.round(c.width / 16)))) {
+      f.y = (f.y + f.v * dt * 2) % 1;
+      g.beginPath(); g.arc(f.x * c.width + Math.sin(t / 1500 + f.p) * 12, f.y * c.height, f.r, 0, 7); g.fill();
+    }
+  };
+  requestAnimationFrame(frame);
+})();
 </script>
 </body>
 </html>
