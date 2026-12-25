@@ -467,9 +467,12 @@ body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
 </style>
 <style id="holiday-css">
 /* Holiday theme. Active only while <html data-holiday> is set. */
-html[data-holiday] { --bg:#f6f8f7; --side:#e9efec; --surface:#ffffff; --raised:#dfe8e3; --ink:#15251e; --muted:#53665d; --line:#d3ded8; --accent:#a81f33; --accent-ink:#fff; --code-bg:#edf2ef; }
-html[data-holiday][data-theme="dark"] { --bg:#0f1e19; --side:#0a1612; --surface:#17291f; --raised:#213729; --ink:#f1f4ee; --muted:#a3b7ab; --line:#2b4336; --accent:#f2c14e; --accent-ink:#241a02; --code-bg:#081310; }
+html[data-holiday="christmas"] { --bg:#f6f8f7; --side:#e9efec; --surface:#ffffff; --raised:#dfe8e3; --ink:#15251e; --muted:#53665d; --line:#d3ded8; --accent:#a81f33; --accent-ink:#fff; --code-bg:#edf2ef; }
+html[data-holiday="christmas"][data-theme="dark"] { --bg:#0f1e19; --side:#0a1612; --surface:#17291f; --raised:#213729; --ink:#f1f4ee; --muted:#a3b7ab; --line:#2b4336; --accent:#f2c14e; --accent-ink:#241a02; --code-bg:#081310; }
 #hol-lights, #hol-snow, .hol-wish { display:none; }
+html[data-holiday]:not([data-holiday="christmas"]) { --accent:var(--h-light); --accent-ink:#fff; --bg:color-mix(in srgb,var(--h-light) 4%,#fff); --side:color-mix(in srgb,var(--h-light) 10%,#fff); --raised:color-mix(in srgb,var(--h-light) 15%,#fff); --line:color-mix(in srgb,var(--h-light) 20%,#fff); }
+html[data-holiday][data-theme="dark"]:not([data-holiday="christmas"]) { --accent:var(--h-dark); --accent-ink:#15131a; --bg:color-mix(in srgb,var(--h-dark) 7%,#161519); --side:color-mix(in srgb,var(--h-dark) 5%,#100f13); --surface:color-mix(in srgb,var(--h-dark) 9%,#201f25); --raised:color-mix(in srgb,var(--h-dark) 16%,#27262d); --line:color-mix(in srgb,var(--h-dark) 20%,#302f37); }
+html[data-holiday]:not([data-holiday="christmas"]) #brand-mark::after { content:attr(data-icon); position:absolute; left:8px; top:-10px; font-size:14px; }
 html[data-holiday] #hol-lights { display:block; position:fixed; top:env(safe-area-inset-top); left:0; width:100%; height:18px; z-index:55; pointer-events:none; }
 #hol-lights i { position:absolute; width:7px; height:11px; border-radius:50% 50% 50% 50% / 40% 40% 60% 60%; background:var(--c); box-shadow:0 0 8px 1px var(--c); animation:hol-glow 3.6s ease-in-out infinite; }
 #hol-lights i::before { content:""; position:absolute; left:1.5px; top:-3px; width:4px; height:4px; background:#33483d; }
@@ -479,30 +482,104 @@ html[data-holiday] #hol-snow { display:block; position:fixed; inset:0; width:100
 html[data-holiday] .side { padding-top:22px; }
 html[data-holiday] .top { padding-top:calc(18px + env(safe-area-inset-top)); }
 html[data-holiday] #brand-mark { position:relative; display:inline-flex; }
-html[data-holiday] #brand-mark::after { content:""; position:absolute; left:5px; top:-9px; width:19px; height:16px; transform:rotate(16deg); background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M3 16C5 6 12 1 21 6l-3 2c1 3 2 5 2 8z' fill='%23c42a3c'/%3E%3Crect x='1' y='14' width='20' height='5' rx='2.5' fill='%23fff' stroke='%23bbb' stroke-width='.6'/%3E%3Ccircle cx='21' cy='7' r='3' fill='%23fff' stroke='%23bbb' stroke-width='.6'/%3E%3C/svg%3E") center/contain no-repeat; }
-html[data-holiday] #brand-mark circle:nth-of-type(1), html[data-holiday] .onb-logo circle:nth-of-type(1) { fill:#c42a3c; }
-html[data-holiday] #brand-mark circle:nth-of-type(2), html[data-holiday] .onb-logo circle:nth-of-type(2) { fill:#e0a92a; }
-html[data-holiday] #brand-mark circle:nth-of-type(3), html[data-holiday] .onb-logo circle:nth-of-type(3) { fill:#2f8f5b; }
+html[data-holiday="christmas"] #brand-mark::after { content:""; position:absolute; left:5px; top:-9px; width:19px; height:16px; transform:rotate(16deg); background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M3 16C5 6 12 1 21 6l-3 2c1 3 2 5 2 8z' fill='%23c42a3c'/%3E%3Crect x='1' y='14' width='20' height='5' rx='2.5' fill='%23fff' stroke='%23bbb' stroke-width='.6'/%3E%3Ccircle cx='21' cy='7' r='3' fill='%23fff' stroke='%23bbb' stroke-width='.6'/%3E%3C/svg%3E") center/contain no-repeat; }
+html[data-holiday] #brand-mark circle:nth-of-type(1), html[data-holiday] .onb-logo circle:nth-of-type(1) { fill:var(--c1); }
+html[data-holiday] #brand-mark circle:nth-of-type(2), html[data-holiday] .onb-logo circle:nth-of-type(2) { fill:var(--c2); }
+html[data-holiday] #brand-mark circle:nth-of-type(3), html[data-holiday] .onb-logo circle:nth-of-type(3) { fill:var(--c3); }
 html[data-holiday] .hol-wish { display:block; margin:0; padding:2px 10px 4px; font:italic 15px var(--serif); color:var(--accent); }
 html[data-holiday] .composer { border-top:3px solid var(--accent); }
+/* Dialogs (Settings, Gems) sit above the page, so they get their own decorations */
+html[data-holiday] dialog { border-top:4px solid var(--accent); }
+html[data-holiday] dialog .dlg-head { padding-top:28px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='22'%3E%3Cpath d='M0 2Q40 14 80 2T160 2' fill='none' stroke='%2367796f' stroke-width='1.5'/%3E%3Cellipse cx='40' cy='14' rx='4' ry='6' fill='%23e23b4e'/%3E%3Cellipse cx='120' cy='14' rx='4' ry='6' fill='%2338b26f'/%3E%3Ccircle cx='80' cy='7' r='4' fill='%23f2c14e'/%3E%3C/svg%3E") repeat-x top left; }
+html[data-holiday]:not([data-holiday="christmas"]) dialog .dlg-head { background:radial-gradient(circle at 20px 10px,var(--c1) 5px,transparent 6px),radial-gradient(circle at 60px 14px,var(--c2) 5px,transparent 6px),radial-gradient(circle at 100px 10px,var(--c3) 5px,transparent 6px); background-size:120px 22px; background-repeat:repeat-x; }
+html[data-holiday] dialog .dlg-head h2 { font-family:var(--serif); color:var(--accent); }
+html[data-holiday] #settings-title::after { content:"  " attr(data-wish); font:italic 15px var(--serif); }
+html[data-holiday] #settings .tabs { background:var(--side); }
+html[data-holiday] #settings .set-main h3 { color:var(--accent); }
 </style>
 <script>
-window.cseHoliday = {
-  get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } },
-  apply() {
-    const mode = this.get('cse.holiday', 'auto'), n = new Date();
-    const season = n.getMonth() === 11 || (n.getMonth() === 0 && n.getDate() <= 6);
-    const on = mode === 'on' || (mode === 'auto' && season);
-    document.documentElement.toggleAttribute('data-holiday', on);
-    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = on ? '#a81f33' : '#0c7c75';
-  },
-  wish() {
-    const n = new Date(), mo = n.getMonth(), d = n.getDate();
-    if (mo === 11 && (d === 24 || d === 25 || d === 26)) return 'Happy Christmas';
-    if ((mo === 11 && d === 31) || (mo === 0 && d <= 2)) return 'Happy New Year';
-    return 'Happy holidays';
-  }
-};
+window.cseHoliday = (() => {
+  // [id, greeting, icon, light accent, dark accent, three decoration colours]
+  const list = [
+    ['newyear','Happy New Year','🎉','#6b3fb5','#c7a6ff','#f2c14e,#a56bff,#4aa8e0'],
+    ['lunar','Happy Lunar New Year','🏮','#b3201f','#ffb347','#e23b2e,#f2b632,#ff7a45'],
+    ['valentine','Happy Valentine’s Day','❤️','#c2255c','#ff8fb3','#e8456b,#ff9ab5,#b5179e'],
+    ['patrick','Happy St Patrick’s Day','☘️','#17703f','#5fd693','#2f9e5f,#e8a33d,#8bd17c'],
+    ['ramadan','Ramadan Mubarak','🌙','#2f4b8f','#f2cf6b','#f2cf6b,#5b7bd5,#3aa68c'],
+    ['eidfitr','Eid Mubarak','🌙','#0f6e5c','#f2cf6b','#f2cf6b,#2fa88a,#5b7bd5'],
+    ['easter','Happy Easter','🐣','#7a4fb0','#d9b8ff','#f6a5c0,#ffd966,#8fd3b6'],
+    ['mother','Happy Mother’s Day','💐','#b02a6f','#ff9ecb','#ff8fb8,#c38bff,#ffd36e'],
+    ['eidadha','Eid Mubarak','🌙','#0f6e5c','#f2cf6b','#f2cf6b,#2fa88a,#5b7bd5'],
+    ['father','Happy Father’s Day','👔','#1d5a8c','#86c5ff','#3d7ab8,#e0a92a,#4b9e8a'],
+    ['roshhashanah','Happy Rosh Hashanah','🍎','#8a5300','#ffcf5c','#e0a92a,#c8413a,#6a9e4f'],
+    ['diwali','Happy Diwali','🪔','#a84300','#ffb347','#ff8a1f,#f2c14e,#d6336c'],
+    ['halloween','Happy Halloween','🎃','#a34700','#ff9a3c','#ff7a18,#8e44c9,#6abf4b'],
+    ['thanksgiving','Happy Thanksgiving','🍂','#8c4a14','#f0a860','#c8641e,#e0a92a,#8a3b2a'],
+    ['hanukkah','Happy Hanukkah','🕎','#1f4fa3','#93b9ff','#3b6fd1,#cfe0ff,#f2c14e'],
+    ['christmas','Happy holidays','🎄','#a81f33','#f2c14e','#c42a3c,#e0a92a,#2f8f5b'],
+    ['spring','Happy spring','🌸','#a3366f','#ffaed0','#ff9ec4,#9bd67a,#ffd966'],
+    ['summer','Happy summer','☀️','#00708a','#6fd6ea','#ffb703,#00a6c7,#ff6f59'],
+    ['autumn','Happy autumn','🍁','#97461a','#f4a261','#d1641f,#e0a92a,#8a3b2a'],
+    ['winter','Happy winter','❄️','#2d5f8b','#a8d5ff','#8ec9f0,#ffffff,#5b8fc9']
+  ];
+  // Diwali follows the Hindu lunar calendar, which browsers lack, so its dates are listed (month-day).
+  const diwali = { 2026:'11-08', 2027:'10-29', 2028:'10-17', 2029:'11-05', 2030:'10-26', 2031:'11-14', 2032:'11-02', 2033:'10-22', 2034:'11-10', 2035:'10-30' };
+  const lunar = { 2027:'02-06', 2028:'01-26', 2029:'02-13', 2030:'02-03', 2031:'01-23', 2032:'02-11', 2033:'01-31', 2034:'02-19', 2035:'02-08' };
+  const nth = (d, weekday, n) => d.getDay() === weekday && Math.ceil(d.getDate() / 7) === n;
+  const easter = y => { const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((8 * b + 13) / 25) + 15) % 30, l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114; return new Date(y, Math.floor(n / 31) - 1, n % 31 + 1); };
+  const other = (calendar, d) => { try { const o = {}; new Intl.DateTimeFormat('en-US-u-ca-' + calendar, { month: 'numeric', day: 'numeric' }).formatToParts(d).forEach(x => o[x.type] = x.value); return o; } catch (e) { return {}; } };
+  const matches = d => {
+    const m = d.getMonth() + 1, day = d.getDate(), y = d.getFullYear(), md = (a, b, c) => m === a && day >= b && day <= c;
+    const is = [], add = (id, test) => { if (test) is.push(id); };
+    const is_ = other('islamic-umalqura', d), he = other('hebrew', d);
+    add('newyear', md(12, 31, 31) || md(1, 1, 6));
+    const ly = lunar[y];
+    if (ly) { const [a, b] = ly.split('-').map(Number), g = Math.round((new Date(y, m - 1, day) - new Date(y, a - 1, b)) / 864e5); add('lunar', g >= 0 && g <= 2); }
+    add('valentine', md(2, 12, 14));
+    add('patrick', md(3, 17, 17));
+    add('eidfitr', is_.month === '10' && +is_.day <= 3);
+    add('eidadha', is_.month === '12' && +is_.day >= 10 && +is_.day <= 12);
+    add('ramadan', is_.month === '9' && +is_.day <= 3);
+    const gap = Math.round((new Date(y, m - 1, day) - easter(y)) / 864e5);
+    add('easter', gap >= -2 && gap <= 1);
+    add('mother', m === 5 && nth(d, 0, 2));
+    add('father', m === 6 && nth(d, 0, 3));
+    add('roshhashanah', he.month === 'Tishri' && +he.day <= 2);
+    add('halloween', md(10, 24, 31));
+    add('thanksgiving', m === 11 && nth(d, 4, 4));
+    const dw = diwali[y];
+    if (dw) { const [a, b] = dw.split('-').map(Number), g = Math.round((new Date(y, m - 1, day) - new Date(y, a - 1, b)) / 864e5); add('diwali', g >= -1 && g <= 1); }
+    let han = false;
+    for (let back = 0; back < 8 && !han; back++) { const x = other('hebrew', new Date(y, m - 1, day - back, 12)); han = x.month === 'Kislev' && x.day === '25'; }
+    add('hanukkah', han && !(m === 12 && day >= 24 && day <= 26));
+    add('christmas', m === 12 && day <= 30);
+    add('spring', md(3, 1, 7)); add('summer', md(6, 1, 7)); add('autumn', md(9, 1, 7)); add('winter', md(1, 7, 13));
+    return list.map(x => x[0]).filter(id => is.includes(id));
+  };
+  const api = {
+    list, matches, current: null,
+    get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } },
+    apply(date) {
+      let mode = this.get('cse.holiday', 'auto');
+      if (mode === 'on') mode = 'christmas';
+      const id = mode === 'auto' ? matches(date || new Date())[0] : mode;
+      const h = list.find(x => x[0] === id) || null, root = document.documentElement;
+      this.current = h;
+      if (h) {
+        root.setAttribute('data-holiday', h[0]);
+        root.style.setProperty('--h-light', h[3]); root.style.setProperty('--h-dark', h[4]);
+        h[5].split(',').forEach((c, i) => root.style.setProperty('--c' + (i + 1), c));
+      } else root.removeAttribute('data-holiday');
+      const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = h ? h[3] : '#0c7c75';
+    },
+    wish() {
+      const h = this.current, d = new Date();
+      if (!h) return '';
+      return h[0] === 'christmas' && d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 26 ? 'Happy Christmas' : h[1];
+    }
+  };
+  return api;
+})();
 cseHoliday.apply();
 </script>
 </head>
@@ -619,8 +696,8 @@ cseHoliday.apply();
             <div class="row"><div><label class="lbl" for="set-theme">Theme</label></div><select id="set-theme"><option value="auto">Match my device</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
             <div class="row"><div><label class="lbl" for="set-font">Response font</label><small>Serif looks bookish, Sans is cleaner.</small></div><select id="set-font"><option value="sans">Sans</option><option value="serif">Serif</option></select></div>
             <div class="row"><div><label class="lbl" for="set-width">Transcript width</label></div><select id="set-width"><option value="wide">Wide</option><option value="narrow">Narrow</option></select></div>
-            <div class="row"><div><label class="lbl" for="set-holiday">Holiday theme</label><small>Automatic shows it from 1 December to 6 January.</small></div><select id="set-holiday"><option value="auto">Automatic</option><option value="on">Always on</option><option value="off">Off</option></select></div>
-            <label class="row"><div><span class="lbl">Falling snow</span><small>Part of the holiday theme. Stays still if motion is reduced.</small></div><input type="checkbox" class="switch" id="set-snow"></label>
+            <div class="row"><div><label class="lbl" for="set-holiday">Holiday theme</label><small>Automatic changes the look for each occasion and is plain in between. Pick one to preview it.</small></div><select id="set-holiday"><option value="auto">Automatic</option><option value="off">Off</option></select></div>
+            <label class="row"><div><span class="lbl">Falling decorations</span><small>Snow, hearts, leaves and so on. Stays still if motion is reduced.</small></div><input type="checkbox" class="switch" id="set-snow"></label>
             <h3 style="margin-top:26px">Accessibility</h3>
             <div class="row"><div><label class="lbl" for="set-motion">Motion</label><small>Reduce motion in the app, or follow your system setting.</small></div><select id="set-motion"><option value="system">System</option><option value="reduce">Reduce</option></select></div>
             <div class="row"><div><label class="lbl" for="set-popups">Popups</label><small>Keep popups on screen until you close them. Otherwise they go away after a few seconds.</small></div><select id="set-popups"><option value="auto">Auto-dismiss</option><option value="stay">Stay until closed</option></select></div>
@@ -1005,7 +1082,15 @@ function emptyState() {
         { label: 'Plan a holiday meal', sub: 'Menu, timings and shopping list', prompt: 'Help me plan a holiday meal. Ask how many people and what they eat.' },
         { label: 'Play a festive game', sub: 'Quiz, riddles or twenty questions', prompt: 'Let us play a festive game. Offer me a quiz, riddles or twenty questions.' }
     ];
-    (hol && english ? [...festive, ...SUGGESTIONS.slice(0, 4)] : SUGGESTIONS).forEach(s => {
+    const occasion = () => {
+        const name = cseHoliday.current[1].replace(/^Happy | Mubarak$/g, '');
+        const about = cseHoliday.current[0].startsWith('eid') ? 'Eid' : name;
+        return [
+            { label: 'Write a message', sub: 'A few warm words for ' + about, prompt: 'Help me write a short message for ' + about + '. Ask me who it is for first.' },
+            { label: 'Plan something', sub: 'Ideas for food, gifts or a day out', prompt: 'Help me plan something for ' + about + '. Ask me who is joining and my budget.' }
+        ];
+    };
+    (hol && english ? [...(cseHoliday.current[0] === 'christmas' ? festive : occasion()), ...SUGGESTIONS.slice(0, 4)] : SUGGESTIONS).forEach(s => {
         const b = el('button'); b.type = 'button';
         b.append(el('span', null, tt(s.label)), el('small', null, tt(s.sub)));
         b.onclick = () => { input.value = s.prompt; autosize(); input.focus(); if (s.attach) $('#file').click(); if (s.web && !prefs.web) { prefs.web = true; savePrefs(); paintWeb(); } };
@@ -2430,7 +2515,7 @@ function drawIcon(color, angle) { // fills the whole 64px square, so it looks bi
     g.strokeStyle = g.fillStyle = color; g.lineWidth = 5; g.lineJoin = 'round';
     g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.stroke();
     const festive = color === '#14b8a6' && document.documentElement.hasAttribute('data-holiday');
-    pts.forEach((p, k) => { if (festive) g.fillStyle = ['#e0a92a', '#2f8f5b', '#c42a3c'][k]; g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.fill(); });
+    pts.forEach((p, k) => { if (festive) g.fillStyle = cseHoliday.current[5].split(',')[k]; g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.fill(); });
     g.restore(); return iconCv.toDataURL('image/png');
 }
 function triUri(c) { return drawIcon(decodeURIComponent(c), 0); }
@@ -6910,11 +6995,12 @@ applyLang = function () { _alR63(); seedR63(); };
 seedR63();
 
 /* ---------- holiday settings ---------- */
-$('#set-holiday').value = cseHoliday.get('cse.holiday', 'auto');
+cseHoliday.list.forEach(h => $('#set-holiday').append(Object.assign(el('option', null, h[2] + ' ' + (h[0] === 'christmas' ? 'Christmas' : h[0] === 'eidadha' ? 'Eid al-Adha' : h[0] === 'eidfitr' ? 'Eid al-Fitr' : h[1].replace(/^Happy | Mubarak$/g, ''))), { value: h[0] })));
+$('#set-holiday').value = cseHoliday.get('cse.holiday', 'auto').replace(/^on$/, 'christmas');
 $('#set-snow').checked = cseHoliday.get('cse.snow', 'on') === 'on';
 $('#set-holiday').addEventListener('change', () => {
     try { localStorage.setItem('cse.holiday', $('#set-holiday').value); } catch (e) {}
-    cseHoliday.apply();
+    cseHoliday.apply(); dispatchEvent(new Event('cse-holiday'));
     ORIGINAL_ICON = drawIcon('#14b8a6', 0); spinFrames.length = 0; setFavicon(ORIGINAL_ICON);
     if (!activeChat()?.messages.length) renderThread();
 });
@@ -6938,21 +7024,28 @@ showShared();
 <canvas id="hol-snow" aria-hidden="true"></canvas>
 <script>
 (() => {
-  const lights = document.getElementById('hol-lights'), colors = ['#e23b4e', '#f2c14e', '#38b26f', '#4aa8e0'];
+  const lights = document.getElementById('hol-lights'), colors = ['var(--c1)', 'var(--c2)', 'var(--c3)'];
   const string = () => {
     const w = innerWidth, n = Math.ceil(w / 80);
     let path = 'M0 1', html = '';
     for (let i = 0; i < n; i++) {
       path += ` Q${i * 80 + 40} 11 ${i * 80 + 80} 1`;
-      html += `<i style="--c:${colors[i % 4]};left:${i * 80 + 36}px;top:7px;animation-delay:${(i % 4) * -.9}s"></i>`;
+      html += `<i style="--c:${colors[i % 3]};left:${i * 80 + 36}px;top:7px;animation-delay:${(i % 4) * -.9}s"></i>`;
     }
     lights.innerHTML = `<svg><path d="${path}" fill="none" stroke="#33483d" stroke-width="1.5"/></svg>` + html;
   };
   addEventListener('resize', string); string();
 
   const side = document.querySelector('.side-foot');
-  const wish = Object.assign(document.createElement('p'), { className: 'hol-wish', textContent: cseHoliday.wish() + '!' });
+  const wish = Object.assign(document.createElement('p'), { className: 'hol-wish' });
   if (side) side.prepend(wish);
+  const words = () => {
+    const h = cseHoliday.current; if (!h) return;
+    wish.textContent = cseHoliday.wish() + '!';
+    document.getElementById('settings-title').dataset.wish = h[2] + ' ' + cseHoliday.wish() + '!';
+    document.getElementById('brand-mark').dataset.icon = h[2];
+  };
+  addEventListener('cse-holiday', words); words();
 
   const c = document.getElementById('hol-snow'), g = c.getContext('2d'), root = document.documentElement;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -6968,7 +7061,9 @@ showShared();
     g.fillStyle = root.dataset.theme === 'dark' ? 'rgba(255,255,255,.55)' : 'rgba(120,160,190,.45)';
     for (const f of flakes.slice(0, Math.min(70, Math.round(c.width / 16)))) {
       f.y = (f.y + f.v * dt * 2) % 1;
-      g.beginPath(); g.arc(f.x * c.width + Math.sin(t / 1500 + f.p) * 12, f.y * c.height, f.r, 0, 7); g.fill();
+      const id = cseHoliday.current[0], x = f.x * c.width + Math.sin(t / 1500 + f.p) * 12, y = f.y * c.height;
+      if (id === 'christmas' || id === 'winter') { g.beginPath(); g.arc(x, y, f.r, 0, 7); g.fill(); }
+      else if (f.p < 2) { g.fillStyle = '#000'; g.globalAlpha = .7; g.font = (9 + f.r * 3) + 'px sans-serif'; g.fillText(cseHoliday.current[2], x, y); g.globalAlpha = 1; }
     }
   };
   requestAnimationFrame(frame);
