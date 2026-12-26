@@ -1076,7 +1076,7 @@ async function getSandboxInfo() {
         const r = await fetch(SANDBOX_URL + '/info', { headers: { 'X-Sandbox-Key': SANDBOX_KEY }, signal: AbortSignal.timeout(8000) });
         if ((r.headers.get('content-type') || '').includes('application/json')) {
             const j = await r.json();
-            if (j && j.ok) { sandboxInfo = { langs: Object.keys(j.langs || {}).slice(0, 20), python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 90).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), more: (Array.isArray(j.more) ? j.more : []).slice(0, 80).map(x => String(x).slice(0, 30)), limits: { seconds: Number(j.limits && j.limits.seconds) || 0, workspaceMinutes: Number(j.limits && j.limits.workspaceMinutes) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
+            if (j && j.ok) { sandboxInfo = { langs: Object.keys(j.langs || {}).slice(0, 20), python: String(j.python || '').slice(0, 20), libs: Object.fromEntries(Object.entries(j.libs || {}).slice(0, 90).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 20)])), more: (Array.isArray(j.more) ? j.more : []).slice(0, 80).map(x => String(x).slice(0, 30)), limits: { memoryMB: Number(j.limits && j.limits.memoryMB) || 0, seconds: Number(j.limits && j.limits.seconds) || 0, workspaceMinutes: Number(j.limits && j.limits.workspaceMinutes) || 0 }, helpers: (Array.isArray(j.helpers) ? j.helpers : []).slice(0, 12).map(h => String(h).slice(0, 30)) }; sandboxInfoAt = Date.now(); }
         }
     } catch (e) { /* asleep or an older sandbox: the page falls back to its built-in text */ }
     return sandboxInfo;
@@ -1139,7 +1139,7 @@ async function sandboxExec(code, stdinText, inputs, isGone, setNote, deadline, o
                 else if (!j.ok) return { status: 502, body: { ok: false, error: String(j.error || 'The sandbox could not run that.').slice(0, 200) } };
                 else {
                     const files = (Array.isArray(j.files) ? j.files : []).slice(0, 10).map(f => ({ name: String(f.name || 'file').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0, b64: String(f.b64 || '') }));
-                    return { status: 200, body: { ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, truncated: !!j.truncated, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, files,
+                    return { status: 200, body: { ok: true, stdout: String(j.stdout || '').slice(0, 20000), stderr: String(j.stderr || '').slice(0, 20000), exit: j.exit ?? null, timedOut: !!j.timedOut, truncated: !!j.truncated, blocked: j.blocked ? String(j.blocked).slice(0, 300) : '', ms: Number(j.ms) || 0, peakMB: Number(j.peakMB) || 0, memoryExceeded: !!j.memoryExceeded, files,
                         workspace: (Array.isArray(j.workspace) ? j.workspace : []).slice(0, 30).map(f => ({ name: String(f.name || '').replace(/[^\w.\- ]/g, '_').slice(0, 80), size: Number(f.size) || 0 })) } };
                 }
             } else { last = 'The sandbox is waking up.'; if (setNote) setNote(last); } // Render shows an HTML loading page while a free service starts
